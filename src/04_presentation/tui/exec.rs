@@ -1,11 +1,13 @@
 use crate::presentation::tui::app::{App, Screen};
-use crate::presentation::tui::common::{AppAction, PopupMessage};
+use crate::presentation::tui::common::{
+    render_selection_dialog, resources, AppAction, PopupMessage,
+};
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::{backend::CrosstermBackend, widgets::ListState, Terminal};
+use ratatui::{backend::CrosstermBackend, widgets::ListState, Frame, Terminal};
 use std::io;
 
 pub const EXEC_SHELL_OPTIONS: [&str; 2] = ["sh", "bash"];
@@ -277,6 +279,20 @@ impl App {
         )?;
         terminal.hide_cursor()?;
         terminal.clear()
+    }
+}
+
+impl App {
+    pub(crate) fn render_exec_shell_dialog_overlay(&mut self, frame: &mut Frame) {
+        if let Some(dialog) = &mut self.exec_shell_dialog {
+            render_selection_dialog(
+                frame,
+                resources::EXEC_SHELL_DIALOG_TITLE,
+                &EXEC_SHELL_OPTIONS,
+                dialog.state_mut(),
+                resources::EXEC_SHELL_DIALOG_HELP,
+            );
+        }
     }
 }
 

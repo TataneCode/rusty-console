@@ -3,8 +3,12 @@
 
 use crate::application::container::{parse_port_mappings, CreateContainerRequest};
 use crate::presentation::tui::app::{AddDialog, AddDialogKind, App, PendingImagePull, Screen};
-use crate::presentation::tui::common::{resources, AppAction, InputDialogState, PopupMessage};
+use crate::presentation::tui::common::{
+    render_input_dialog, resources, AppAction, InputDialogBusy, InputDialogState, InputField,
+    PopupMessage,
+};
 use crossterm::event::KeyCode;
+use ratatui::Frame;
 
 impl App {
     pub fn is_add_dialog_submitting(&self) -> bool {
@@ -147,6 +151,74 @@ impl App {
                 self.image_presenter.set_loading(false);
                 self.popup_message = Some(PopupMessage::Error(e.to_string()));
             }
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn render_add_dialog_overlay(&mut self, frame: &mut Frame, spinner_char: &str) {
+        if let Some(dialog) = self.add_dialog.as_ref() {
+            let focused = dialog.state.focused_index();
+            let values = dialog.state.values();
+            let mut fields: Vec<InputField<'_>> = Vec::new();
+            match dialog.kind {
+                AddDialogKind::Image => fields.push(InputField {
+                    label: resources::ADD_IMAGE_FIELD_LABEL,
+                    value: values[0],
+                    focused: focused == 0,
+                }),
+                AddDialogKind::Container => {
+                    fields.push(InputField {
+                        label: resources::ADD_CONTAINER_NAME_LABEL,
+                        value: values[0],
+                        focused: focused == 0,
+                    });
+                    fields.push(InputField {
+                        label: resources::ADD_CONTAINER_IMAGE_LABEL,
+                        value: values[1],
+                        focused: focused == 1,
+                    });
+                    fields.push(InputField {
+                        label: resources::ADD_CONTAINER_PORTS_LABEL,
+                        value: values[2],
+                        focused: focused == 2,
+                    });
+                }
+            }
+            let (title, help) = match dialog.kind {
+                AddDialogKind::Image => (
+                    resources::ADD_IMAGE_DIALOG_TITLE,
+                    resources::ADD_IMAGE_DIALOG_HELP,
+                ),
+                AddDialogKind::Container => (
+                    resources::ADD_CONTAINER_DIALOG_TITLE,
+                    resources::ADD_CONTAINER_DIALOG_HELP,
+                ),
+            };
+            let busy = if self.is_add_dialog_submitting() {
+                match dialog.kind {
+                    AddDialogKind::Container => Some(InputDialogBusy {
+                        spinner_char,
+                        message: resources::ADD_CONTAINER_CREATING_HELP,
+                        progress: None,
+                    }),
+                    AddDialogKind::Image => Some(InputDialogBusy {
+                        spinner_char,
+                        message: resources::ADD_IMAGE_PULLING_HELP,
+                        progress: self.image_presenter.pull_progress.as_ref(),
+                    }),
+                }
+            } else {
+                None
+            };
+            render_input_dialog(
+                frame,
+                title,
+                &fields,
+                help,
+                resources::INPUT_DIALOG_WIDTH_PERCENT,
+                busy,
+            );
         }
     }
 }

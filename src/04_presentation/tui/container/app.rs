@@ -3,6 +3,11 @@
 use crate::application::container::{ContainerDto, FileOpEvent};
 use crate::presentation::tui::app::{App, PendingFileOpKind, Screen};
 use crate::presentation::tui::common::{resources, PopupMessage};
+use crate::presentation::tui::container::{
+    render_container_details, render_container_explorer, render_container_list,
+    render_container_logs, ExplorerView, LogSearchView,
+};
+use ratatui::{layout::Rect, Frame};
 use tokio::sync::mpsc::error::TryRecvError;
 
 impl App {
@@ -203,5 +208,93 @@ impl App {
         if let Some(mut pending) = self.pending_file_op.take() {
             pending.subscription.abort();
         }
+    }
+}
+
+impl App {
+    pub(crate) fn render_container_list_screen(
+        &mut self,
+        frame: &mut Frame,
+        content_area: Rect,
+        spinner_char: &str,
+    ) {
+        let presenter = &mut self.container_presenter;
+        let is_loading = presenter.is_loading();
+        let active_filter = presenter.active_filter().map(str::to_string);
+        let containers: Vec<ContainerDto> = presenter
+            .filtered_containers()
+            .into_iter()
+            .cloned()
+            .collect();
+        let selection_state = &mut presenter.selection.state;
+        render_container_list(
+            frame,
+            content_area,
+            &containers,
+            selection_state,
+            active_filter.as_deref(),
+            is_loading,
+            spinner_char,
+        );
+    }
+
+    pub(crate) fn render_container_logs_screen(&mut self, frame: &mut Frame, content_area: Rect) {
+        let presenter = &mut self.container_presenter;
+        if let Some(logs) = presenter.logs.as_ref() {
+            let search_value = presenter.log_search_value().to_string();
+            let active_search = presenter.active_search_value().map(str::to_string);
+            let search = LogSearchView {
+                active: presenter.is_log_search_active(),
+                value: &search_value,
+                active_term: active_search.as_deref(),
+                counter: presenter.search_counter(),
+                matches: &presenter.log_search_results,
+            };
+            render_container_logs(
+                frame,
+                content_area,
+                logs,
+                &mut presenter.logs_state,
+                &search,
+            );
+        }
+    }
+
+    pub(crate) fn render_container_details_screen(
+        &mut self,
+        frame: &mut Frame,
+        content_area: Rect,
+    ) {
+        if let Some(container) = &self.container_presenter.selected_container {
+            render_container_details(frame, content_area, container);
+        }
+        self.apply_details_selection(frame, content_area);
+    }
+
+    pub(crate) fn render_container_explorer_screen(
+        &mut self,
+        frame: &mut Frame,
+        content_area: Rect,
+        spinner_char: &str,
+    ) {
+        let explorer = &mut self.container_explorer;
+        let is_loading = explorer.is_loading();
+        let active_filter = explorer.active_filter().map(str::to_string);
+        let entries: Vec<_> = explorer.filtered_items().into_iter().cloned().collect();
+        let container_name = explorer.container_name.clone();
+        let path = explorer.current_path();
+        render_container_explorer(
+            frame,
+            content_area,
+            ExplorerView {
+                entries: &entries,
+                state: &mut explorer.selection.state,
+                container_name: &container_name,
+                path: &path,
+                active_filter: active_filter.as_deref(),
+                is_loading,
+                spinner_char,
+            },
+        );
     }
 }

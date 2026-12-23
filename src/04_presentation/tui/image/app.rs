@@ -1,8 +1,10 @@
 //! Image use-case coordination: loading and the pull workflow drains.
 
-use crate::application::image::{ImagePullEvent, ImagePullOutcome};
+use crate::application::image::{ImageDto, ImagePullEvent, ImagePullOutcome};
 use crate::presentation::tui::app::{App, Screen};
 use crate::presentation::tui::common::{resources, PopupMessage};
+use crate::presentation::tui::image::{render_image_details, render_image_list, ImageHelpBarState};
+use ratatui::{layout::Rect, Frame};
 use tokio::sync::mpsc::error::TryRecvError;
 
 impl App {
@@ -98,5 +100,54 @@ impl App {
         self.pending_image_pull.take();
         self.image_presenter.clear_pull_progress();
         self.image_presenter.set_loading(false);
+    }
+}
+
+impl App {
+    pub(crate) fn render_image_list_screen(
+        &mut self,
+        frame: &mut Frame,
+        content_area: Rect,
+        spinner_char: &str,
+    ) {
+        let presenter = &mut self.image_presenter;
+        let is_loading = presenter.is_loading();
+        let active_filter = presenter.active_filter().map(str::to_string);
+        let images: Vec<ImageDto> = presenter.filtered_images().into_iter().cloned().collect();
+        let pull_progress = presenter.pull_progress.clone();
+        let selection_state = &mut presenter.selection.state;
+        render_image_list(
+            frame,
+            content_area,
+            &images,
+            selection_state,
+            active_filter.as_deref(),
+            ImageHelpBarState {
+                is_loading,
+                spinner_char,
+                pull_progress: pull_progress.as_ref(),
+            },
+        );
+    }
+
+    pub(crate) fn render_image_details_screen(
+        &mut self,
+        frame: &mut Frame,
+        content_area: Rect,
+        spinner_char: &str,
+    ) {
+        if let Some(image) = &self.image_presenter.selected_image {
+            render_image_details(
+                frame,
+                content_area,
+                image,
+                ImageHelpBarState {
+                    is_loading: self.image_presenter.is_loading(),
+                    spinner_char,
+                    pull_progress: self.image_presenter.pull_progress.as_ref(),
+                },
+            );
+        }
+        self.apply_details_selection(frame, content_area);
     }
 }

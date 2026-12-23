@@ -3,7 +3,6 @@
 use crate::application::container::FILE_VIEW_PAGE_SCROLL;
 use crate::presentation::tui::app::{App, Screen};
 use crate::presentation::tui::common::{resources, AppAction};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 impl App {
     pub async fn handle_action(&mut self, action: AppAction) {
@@ -144,64 +143,6 @@ impl App {
             Screen::NetworkDetails => Some(resources::NETWORK_DETAILS_HELP),
             Screen::StackList => Some(resources::STACK_LIST_HELP),
             Screen::StackContainers => Some(resources::STACK_CONTAINERS_HELP),
-        }
-    }
-
-    pub(crate) fn handle_details_action(&mut self, action: AppAction) {
-        match action {
-            AppAction::Back => match &self.screen {
-                Screen::ContainerDetails => {
-                    self.container_presenter.clear_details();
-                    self.screen = self
-                        .details_return_screen
-                        .take()
-                        .unwrap_or(Screen::ContainerList);
-                }
-                Screen::VolumeDetails => {
-                    self.volume_presenter.clear_details();
-                    self.screen = Screen::VolumeList;
-                }
-                _ => {}
-            },
-            AppAction::Copy => self.copy_details_selection(),
-            _ => {}
-        }
-    }
-
-    /// Updates the in-app text selection on the details screens from a mouse
-    /// event: left-button down starts a selection, drag extends it. Other
-    /// screens and modal overlays ignore the mouse.
-    pub(crate) fn handle_details_mouse(&mut self, mouse: MouseEvent) {
-        let on_details = matches!(
-            self.screen,
-            Screen::ContainerDetails
-                | Screen::VolumeDetails
-                | Screen::ImageDetails
-                | Screen::NetworkDetails
-        );
-        if !on_details || self.has_modal_overlay() {
-            return;
-        }
-        let pos = (mouse.column, mouse.row);
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.details_selection = Some((pos, pos));
-            }
-            MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some((start, _)) = self.details_selection {
-                    self.details_selection = Some((start, pos));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Copies the current in-app text selection of a details screen. Without a
-    /// selection this is a no-op (same as `CopyLogLine` without a selected
-    /// line).
-    pub(crate) fn copy_details_selection(&mut self) {
-        if let Some(text) = self.details_selection_text.clone() {
-            self.copy_to_clipboard(&text);
         }
     }
 }

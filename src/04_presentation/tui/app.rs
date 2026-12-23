@@ -1,47 +1,27 @@
 use crate::application::container::{
-    ContainerDto, ContainerStatsSubscription, CreateContainerRequest, FileOpSubscription,
+    ContainerStatsSubscription, CreateContainerRequest, FileOpSubscription,
 };
-use crate::application::image::{ImageDto, ImagePullSubscription};
-use crate::application::network::NetworkDto;
-use crate::application::stack::{StackContainerDto, StackDto};
-use crate::application::volume::VolumeDto;
+use crate::application::image::ImagePullSubscription;
 use crate::presentation::tui::common::{
-    dim_background, map_key_to_action, map_key_to_action_for_context, render_breadcrumb,
-    render_confirm_dialog, render_expanded_log_line, render_help_popup, render_input_dialog,
-    render_main_menu, render_popup_message, render_selection_dialog, resources, split_app_area,
-    AppAction, HelpPopupState, InputDialogBusy, InputDialogState, InputField, KeyContext,
-    PopupMessage, Spinner,
+    map_key_to_action, map_key_to_action_for_context, render_breadcrumb, render_main_menu,
+    split_app_area, AppAction, HelpPopupState, InputDialogState, KeyContext, PopupMessage, Spinner,
 };
-use crate::presentation::tui::confirm::{confirm_message, ConfirmAction};
+use crate::presentation::tui::confirm::ConfirmAction;
 use crate::presentation::tui::container::{
-    render_container_details, render_container_explorer, render_container_list,
-    render_container_logs, render_file_view, ContainerActions, ContainerExplorerPresenter,
-    ContainerPresenter, ExplorerView, LogSearchView,
+    ContainerActions, ContainerExplorerPresenter, ContainerPresenter,
 };
 use crate::presentation::tui::event::{AppEvent, EventHandler};
-use crate::presentation::tui::exec::{
-    ExecCommandConfig, ExecShellDialog, PendingExec, EXEC_SHELL_OPTIONS,
-};
-use crate::presentation::tui::image::{
-    render_image_details, render_image_list, ImageActions, ImageHelpBarState, ImagePresenter,
-};
-use crate::presentation::tui::network::{
-    render_network_details, render_network_list, NetworkActions, NetworkPresenter,
-};
-use crate::presentation::tui::stack::{
-    render_stack_containers, render_stack_list, StackActions, StackHelpBarState, StackPresenter,
-};
-use crate::presentation::tui::volume::{
-    render_volume_details, render_volume_list, VolumeActions, VolumePresenter,
-};
+use crate::presentation::tui::exec::{ExecCommandConfig, ExecShellDialog, PendingExec};
+use crate::presentation::tui::image::{ImageActions, ImagePresenter};
+use crate::presentation::tui::network::{NetworkActions, NetworkPresenter};
+use crate::presentation::tui::stack::{StackActions, StackPresenter};
+use crate::presentation::tui::volume::{VolumeActions, VolumePresenter};
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::{
-    backend::CrosstermBackend, layout::Rect, style::Modifier, widgets::ListState, Frame, Terminal,
-};
+use ratatui::{backend::CrosstermBackend, widgets::ListState, Frame, Terminal};
 use std::io;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,372 +300,35 @@ impl App {
             rest
         };
 
-        match &self.screen {
+        match self.screen.clone() {
             Screen::MainMenu => render_main_menu(frame, content_area, &mut self.menu_state),
             Screen::ContainerList => {
-                let presenter = &mut self.container_presenter;
-                let is_loading = presenter.is_loading();
-                let active_filter = presenter.active_filter().map(str::to_string);
-                let containers: Vec<ContainerDto> = presenter
-                    .filtered_containers()
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                let selection_state = &mut presenter.selection.state;
-                render_container_list(
-                    frame,
-                    content_area,
-                    &containers,
-                    selection_state,
-                    active_filter.as_deref(),
-                    is_loading,
-                    spinner_char,
-                );
+                self.render_container_list_screen(frame, content_area, spinner_char)
             }
-            Screen::ContainerLogs => {
-                let presenter = &mut self.container_presenter;
-                if let Some(logs) = presenter.logs.as_ref() {
-                    let search_value = presenter.log_search_value().to_string();
-                    let active_search = presenter.active_search_value().map(str::to_string);
-                    let search = LogSearchView {
-                        active: presenter.is_log_search_active(),
-                        value: &search_value,
-                        active_term: active_search.as_deref(),
-                        counter: presenter.search_counter(),
-                        matches: &presenter.log_search_results,
-                    };
-                    render_container_logs(
-                        frame,
-                        content_area,
-                        logs,
-                        &mut presenter.logs_state,
-                        &search,
-                    );
-                }
-            }
-            Screen::ContainerDetails => {
-                if let Some(container) = &self.container_presenter.selected_container {
-                    render_container_details(frame, content_area, container);
-                }
-                self.apply_details_selection(frame, content_area);
-            }
+            Screen::ContainerLogs => self.render_container_logs_screen(frame, content_area),
+            Screen::ContainerDetails => self.render_container_details_screen(frame, content_area),
             Screen::ContainerExplorer => {
-                let explorer = &mut self.container_explorer;
-                let is_loading = explorer.is_loading();
-                let active_filter = explorer.active_filter().map(str::to_string);
-                let entries: Vec<_> = explorer.filtered_items().into_iter().cloned().collect();
-                let container_name = explorer.container_name.clone();
-                let path = explorer.current_path();
-                render_container_explorer(
-                    frame,
-                    content_area,
-                    ExplorerView {
-                        entries: &entries,
-                        state: &mut explorer.selection.state,
-                        container_name: &container_name,
-                        path: &path,
-                        active_filter: active_filter.as_deref(),
-                        is_loading,
-                        spinner_char,
-                    },
-                );
+                self.render_container_explorer_screen(frame, content_area, spinner_char)
             }
-            Screen::VolumeList => {
-                let presenter = &mut self.volume_presenter;
-                let is_loading = presenter.is_loading();
-                let active_filter = presenter.active_filter().map(str::to_string);
-                let volumes: Vec<VolumeDto> =
-                    presenter.filtered_volumes().into_iter().cloned().collect();
-                let selection_state = &mut presenter.selection.state;
-                render_volume_list(
-                    frame,
-                    content_area,
-                    &volumes,
-                    selection_state,
-                    active_filter.as_deref(),
-                    is_loading,
-                    spinner_char,
-                );
-            }
-            Screen::VolumeDetails => {
-                if let Some(volume) = &self.volume_presenter.selected_volume {
-                    render_volume_details(frame, content_area, volume);
-                }
-                self.apply_details_selection(frame, content_area);
-            }
-            Screen::ImageList => {
-                let presenter = &mut self.image_presenter;
-                let is_loading = presenter.is_loading();
-                let active_filter = presenter.active_filter().map(str::to_string);
-                let images: Vec<ImageDto> =
-                    presenter.filtered_images().into_iter().cloned().collect();
-                let pull_progress = presenter.pull_progress.clone();
-                let selection_state = &mut presenter.selection.state;
-                render_image_list(
-                    frame,
-                    content_area,
-                    &images,
-                    selection_state,
-                    active_filter.as_deref(),
-                    ImageHelpBarState {
-                        is_loading,
-                        spinner_char,
-                        pull_progress: pull_progress.as_ref(),
-                    },
-                );
-            }
+            Screen::VolumeList => self.render_volume_list_screen(frame, content_area, spinner_char),
+            Screen::VolumeDetails => self.render_volume_details_screen(frame, content_area),
+            Screen::ImageList => self.render_image_list_screen(frame, content_area, spinner_char),
             Screen::ImageDetails => {
-                if let Some(image) = &self.image_presenter.selected_image {
-                    render_image_details(
-                        frame,
-                        content_area,
-                        image,
-                        ImageHelpBarState {
-                            is_loading: self.image_presenter.is_loading(),
-                            spinner_char,
-                            pull_progress: self.image_presenter.pull_progress.as_ref(),
-                        },
-                    );
-                }
-                self.apply_details_selection(frame, content_area);
+                self.render_image_details_screen(frame, content_area, spinner_char)
             }
             Screen::NetworkList => {
-                let presenter = &mut self.network_presenter;
-                let is_loading = presenter.is_loading();
-                let active_filter = presenter.active_filter().map(str::to_string);
-                let networks: Vec<NetworkDto> =
-                    presenter.filtered_networks().into_iter().cloned().collect();
-                let selection_state = &mut presenter.selection.state;
-                render_network_list(
-                    frame,
-                    content_area,
-                    &networks,
-                    selection_state,
-                    active_filter.as_deref(),
-                    is_loading,
-                    spinner_char,
-                );
+                self.render_network_list_screen(frame, content_area, spinner_char)
             }
-            Screen::NetworkDetails => {
-                let presenter = &self.network_presenter;
-                if let Some(network) = &presenter.selected_network {
-                    render_network_details(
-                        frame,
-                        content_area,
-                        network,
-                        presenter.container_selection.selected(),
-                    );
-                }
-                self.apply_details_selection(frame, content_area);
-            }
-            Screen::StackList => {
-                let presenter = &mut self.stack_presenter;
-                let is_loading = presenter.is_loading();
-                let active_filter = presenter.active_filter().map(str::to_string);
-                let stacks: Vec<StackDto> =
-                    presenter.filtered_stacks().into_iter().cloned().collect();
-                let selection_state = &mut presenter.selection.state;
-                render_stack_list(
-                    frame,
-                    content_area,
-                    &stacks,
-                    selection_state,
-                    active_filter.as_deref(),
-                    StackHelpBarState {
-                        is_loading,
-                        spinner_char,
-                    },
-                );
-            }
+            Screen::NetworkDetails => self.render_network_details_screen(frame, content_area),
+            Screen::StackList => self.render_stack_list_screen(frame, content_area, spinner_char),
             Screen::StackContainers => {
-                let presenter = &mut self.stack_presenter;
-                let stack_name = presenter
-                    .selected_stack()
-                    .map(|s| s.name.as_str())
-                    .unwrap_or("Stack")
-                    .to_string();
-                let is_loading = presenter.containers.is_loading();
-                let active_filter = presenter.containers.active_filter().map(str::to_string);
-                let containers: Vec<StackContainerDto> = presenter
-                    .filtered_stack_containers()
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                let selection_state = &mut presenter.containers.selection.state;
-                render_stack_containers(
-                    frame,
-                    content_area,
-                    &stack_name,
-                    &containers,
-                    selection_state,
-                    active_filter.as_deref(),
-                    StackHelpBarState {
-                        is_loading,
-                        spinner_char,
-                    },
-                );
+                self.render_stack_containers_screen(frame, content_area, spinner_char)
             }
         }
 
-        let has_overlay = self.expanded_log_line.is_some()
-            || self.confirm_dialog.is_some()
-            || self.popup_message.is_some()
-            || self.exec_shell_dialog.is_some()
-            || self.add_dialog.is_some()
-            || self.help_popup_open
-            || self.container_explorer.file_view.is_some();
-        if has_overlay {
-            dim_background(frame);
-        }
-        if self.help_popup_open {
-            if let Some(help_text) = self.current_help_text() {
-                render_help_popup(frame, help_text, &mut self.help_popup_state);
-            }
-        }
-        if let Some(line) = self.container_presenter.logs.as_ref().and_then(|logs| {
-            self.expanded_log_line
-                .and_then(|index| logs.lines.get(index))
-        }) {
-            render_expanded_log_line(frame, &line.timestamp_display(), &line.message);
-        }
-        if let (Some(content), Some(path)) = (
-            self.container_explorer.file_view.as_ref(),
-            self.container_explorer.file_view_path.as_deref(),
-        ) {
-            let scroll = self.container_explorer.file_view_scroll;
-            render_file_view(frame, path, content, scroll);
-        }
-        if let Some((action, selected_yes)) = &self.confirm_dialog {
-            render_confirm_dialog(frame, confirm_message(*action), *selected_yes);
-        }
-
-        if let Some(message) = &self.popup_message {
-            render_popup_message(frame, message);
-        }
-
-        if let Some(dialog) = &mut self.exec_shell_dialog {
-            render_selection_dialog(
-                frame,
-                resources::EXEC_SHELL_DIALOG_TITLE,
-                &EXEC_SHELL_OPTIONS,
-                dialog.state_mut(),
-                resources::EXEC_SHELL_DIALOG_HELP,
-            );
-        }
-        if let Some(dialog) = self.add_dialog.as_ref() {
-            let focused = dialog.state.focused_index();
-            let values = dialog.state.values();
-            let mut fields: Vec<InputField<'_>> = Vec::new();
-            match dialog.kind {
-                AddDialogKind::Image => fields.push(InputField {
-                    label: resources::ADD_IMAGE_FIELD_LABEL,
-                    value: values[0],
-                    focused: focused == 0,
-                }),
-                AddDialogKind::Container => {
-                    fields.push(InputField {
-                        label: resources::ADD_CONTAINER_NAME_LABEL,
-                        value: values[0],
-                        focused: focused == 0,
-                    });
-                    fields.push(InputField {
-                        label: resources::ADD_CONTAINER_IMAGE_LABEL,
-                        value: values[1],
-                        focused: focused == 1,
-                    });
-                    fields.push(InputField {
-                        label: resources::ADD_CONTAINER_PORTS_LABEL,
-                        value: values[2],
-                        focused: focused == 2,
-                    });
-                }
-            }
-            let (title, help) = match dialog.kind {
-                AddDialogKind::Image => (
-                    resources::ADD_IMAGE_DIALOG_TITLE,
-                    resources::ADD_IMAGE_DIALOG_HELP,
-                ),
-                AddDialogKind::Container => (
-                    resources::ADD_CONTAINER_DIALOG_TITLE,
-                    resources::ADD_CONTAINER_DIALOG_HELP,
-                ),
-            };
-            let busy = if self.is_add_dialog_submitting() {
-                match dialog.kind {
-                    AddDialogKind::Container => Some(InputDialogBusy {
-                        spinner_char,
-                        message: resources::ADD_CONTAINER_CREATING_HELP,
-                        progress: None,
-                    }),
-                    AddDialogKind::Image => Some(InputDialogBusy {
-                        spinner_char,
-                        message: resources::ADD_IMAGE_PULLING_HELP,
-                        progress: self.image_presenter.pull_progress.as_ref(),
-                    }),
-                }
-            } else {
-                None
-            };
-            render_input_dialog(
-                frame,
-                title,
-                &fields,
-                help,
-                resources::INPUT_DIALOG_WIDTH_PERCENT,
-                busy,
-            );
-        }
-    }
-
-    /// Highlights the current in-app text selection on a details screen and
-    /// refreshes `details_selection_text` from the rendered buffer, so `y`
-    /// copies exactly what is selected on screen.
-    fn apply_details_selection(&mut self, frame: &mut Frame, content_area: Rect) {
-        self.details_selection_text = None;
-        let Some((a, b)) = self.details_selection else {
-            return;
-        };
-        // Clamp to the inner area (inside the section border).
-        let inner = Rect {
-            x: content_area.x + 1,
-            y: content_area.y + 1,
-            width: content_area.width.saturating_sub(2),
-            height: content_area.height.saturating_sub(2),
-        };
-        let selected = Rect::new(
-            a.0.min(b.0),
-            a.1.min(b.1),
-            a.0.abs_diff(b.0) + 1,
-            a.1.abs_diff(b.1) + 1,
-        )
-        .intersection(inner);
-        if selected.width == 0 || selected.height == 0 {
-            return;
-        }
-        let buf = frame.buffer_mut();
-        let buf_area = buf.area;
-        let cell_index =
-            |x: u16, y: u16| ((y - buf_area.y) * buf_area.width + (x - buf_area.x)) as usize;
-        for y in selected.y..selected.y + selected.height {
-            for x in selected.x..selected.x + selected.width {
-                buf.content[cell_index(x, y)].modifier |= Modifier::REVERSED;
-            }
-        }
-        let mut lines: Vec<String> = Vec::new();
-        for y in selected.y..selected.y + selected.height {
-            let mut line = String::new();
-            for x in selected.x..selected.x + selected.width {
-                line.push_str(buf.content[cell_index(x, y)].symbol());
-            }
-            lines.push(line.trim_end().to_string());
-        }
-        while lines.last().is_some_and(|line| line.is_empty()) {
-            lines.pop();
-        }
-        let text = lines.join("\n");
-        if !text.is_empty() {
-            self.details_selection_text = Some(text);
-        }
+        self.render_overlays(frame);
+        self.render_exec_shell_dialog_overlay(frame);
+        self.render_add_dialog_overlay(frame, spinner_char);
     }
 }
 

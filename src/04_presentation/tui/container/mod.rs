@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod explorer_presenter;
 pub mod presenter;
+pub mod router;
 pub mod view;
 
 pub use actions::ContainerActions;

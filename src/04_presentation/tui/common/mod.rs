@@ -2,6 +2,7 @@ pub mod action_bar;
 pub mod breadcrumb;
 pub mod clipboard;
 pub mod filter;
+pub mod format;
 pub mod help_popup;
 pub mod input;
 pub mod keys;
@@ -15,10 +16,14 @@ pub mod spinner;
 pub mod theme;
 pub mod widgets;
 
+#[cfg(test)]
+pub(crate) mod test_fixtures;
+
 pub use action_bar::{action_bar_line, render_action_bar, render_loading_bar};
 pub use breadcrumb::{breadcrumb_text, render_breadcrumb, BREADCRUMB_BAR_HEIGHT};
 pub use clipboard::{copy_text, read_text};
 pub use filter::FilterState;
+pub(crate) use format::format_bytes;
 pub use help_popup::{help_popup_lines, render_help_popup, HelpPopupState};
 pub use input::{render_input_dialog, InputDialogBusy};
 pub use input::{InputDialogState, InputField, TextInputState};

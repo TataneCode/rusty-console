@@ -1,4 +1,11 @@
-use ratatui::widgets::ListState;
+use crate::presentation::tui::app::{App, Screen};
+use crate::presentation::tui::common::{AppAction, PopupMessage};
+use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, widgets::ListState, Terminal};
 use std::io;
 
 pub const EXEC_SHELL_OPTIONS: [&str; 2] = ["sh", "bash"];
@@ -158,6 +165,118 @@ pub fn finalize_exec_command_result(
             resume_err.kind(),
             format!("{resume_err}; docker exec also failed: {exec_err}"),
         )),
+    }
+}
+
+impl App {
+    pub(crate) fn selected_exec_target(&self) -> Option<(String, ExecRefreshTarget)> {
+        match self.screen {
+            Screen::ContainerList => self
+                .container_presenter
+                .selected_container()
+                .map(|container| (container.id.clone(), ExecRefreshTarget::Containers)),
+            Screen::StackContainers => self
+                .stack_presenter
+                .selected_stack_container()
+                .map(|container| (container.id.clone(), ExecRefreshTarget::StackContainers)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn open_exec_shell_dialog(&mut self) {
+        if let Some((container_id, refresh_target)) = self.selected_exec_target() {
+            self.exec_shell_dialog = Some(ExecShellDialog::new(container_id, refresh_target));
+        }
+    }
+
+    pub(crate) fn handle_exec_shell_action(&mut self, action: AppAction) {
+        let Some(dialog) = &mut self.exec_shell_dialog else {
+            return;
+        };
+
+        match action {
+            AppAction::NavigateUp => dialog.navigate_up(),
+            AppAction::NavigateDown => dialog.navigate_down(),
+            AppAction::Select => {
+                let request = dialog.build_request();
+                self.exec_shell_dialog = None;
+                self.pending_exec = Some(request);
+            }
+            AppAction::Back => {
+                self.exec_shell_dialog = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) async fn execute_pending_exec(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+        request: PendingExec,
+    ) -> io::Result<()> {
+        // Clear loading state before exec as per user requirement
+        // Exec spawns external process, spinner would be misleading
+        self.container_presenter.set_loading(false);
+        self.stack_presenter.set_loading(false);
+
+        let result = self.run_exec_command(terminal, &request)?;
+
+        match request.refresh_target {
+            ExecRefreshTarget::Containers => self.load_containers().await,
+            ExecRefreshTarget::StackContainers => self.refresh_stack_containers().await,
+        }
+
+        match result {
+            ExecCommandResult::Status(status) if status.success() => {}
+            ExecCommandResult::Status(status) => {
+                self.popup_message = Some(PopupMessage::Error(format!(
+                    "`docker exec` exited with status {status}"
+                )));
+            }
+            ExecCommandResult::SpawnError(e) => {
+                self.popup_message = Some(PopupMessage::Error(format_exec_error(&e)));
+            }
+        }
+
+        Ok(())
+    }
+
+    fn run_exec_command(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+        request: &PendingExec,
+    ) -> io::Result<ExecCommandResult> {
+        self.suspend_tui(terminal)?;
+        let exec_result = build_exec_command(&self.exec_command_config, request).status();
+        let resume_result = self.resume_tui(terminal);
+        finalize_exec_command_result(exec_result, resume_result)
+    }
+
+    fn suspend_tui(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    ) -> io::Result<()> {
+        disable_raw_mode()?;
+        execute!(
+            terminal.backend_mut(),
+            LeaveAlternateScreen,
+            DisableMouseCapture
+        )?;
+        terminal.show_cursor()
+    }
+
+    fn resume_tui(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    ) -> io::Result<()> {
+        enable_raw_mode()?;
+        execute!(
+            terminal.backend_mut(),
+            EnterAlternateScreen,
+            EnableMouseCapture
+        )?;
+        terminal.hide_cursor()?;
+        terminal.clear()
     }
 }
 

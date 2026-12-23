@@ -23,8 +23,7 @@ use crate::presentation::tui::container::{
 };
 use crate::presentation::tui::event::{AppEvent, EventHandler};
 use crate::presentation::tui::exec::{
-    build_exec_command, finalize_exec_command_result, format_exec_error, ExecCommandConfig,
-    ExecCommandResult, ExecRefreshTarget, ExecShellDialog, PendingExec, EXEC_SHELL_OPTIONS,
+    ExecCommandConfig, ExecShellDialog, PendingExec, EXEC_SHELL_OPTIONS,
 };
 use crate::presentation::tui::image::{
     render_image_details, render_image_list, ImageActions, ImageHelpBarState, ImagePresenter,
@@ -101,9 +100,9 @@ pub struct App {
     pub help_popup_open: bool,
     pub help_popup_state: HelpPopupState,
     pub spinner: Spinner,
-    exec_command_config: ExecCommandConfig,
+    pub(crate) exec_command_config: ExecCommandConfig,
     pub(crate) exec_shell_dialog: Option<ExecShellDialog>,
-    pending_exec: Option<PendingExec>,
+    pub(crate) pending_exec: Option<PendingExec>,
     pub(crate) container_stats_subscription: Option<ContainerStatsSubscription>,
     pub(crate) pending_image_pull: Option<PendingImagePull>,
     pub(crate) pending_file_op: Option<PendingFileOp>,
@@ -642,105 +641,6 @@ impl App {
         }
     }
 
-    fn breadcrumb_segments(&self) -> Vec<String> {
-        let mut segments = vec![resources::APP_TITLE.to_string()];
-        match self.screen {
-            Screen::MainMenu => return segments,
-            Screen::ContainerList => segments.push(resources::CONTAINER_TITLE.to_string()),
-            Screen::ContainerLogs => {
-                segments.push(resources::CONTAINER_TITLE.to_string());
-                let name = self
-                    .container_presenter
-                    .logs
-                    .as_ref()
-                    .map(|logs| logs.container_name.clone())
-                    .or_else(|| {
-                        self.container_presenter
-                            .selected_container
-                            .as_ref()
-                            .map(|container| container.name.clone())
-                    });
-                if let Some(name) = name {
-                    segments.push(format!("{name} {}", resources::BREADCRUMB_LOGS_LABEL));
-                }
-            }
-            Screen::ContainerDetails => {
-                segments.push(resources::CONTAINER_TITLE.to_string());
-                if let Some(container) = &self.container_presenter.selected_container {
-                    segments.push(format!(
-                        "{} {}",
-                        container.name,
-                        resources::BREADCRUMB_DETAILS_LABEL
-                    ));
-                }
-            }
-            Screen::ContainerExplorer => {
-                segments.push(resources::CONTAINER_TITLE.to_string());
-                let name = if self.container_explorer.container_name.is_empty() {
-                    self.container_presenter
-                        .selected_container
-                        .as_ref()
-                        .map(|container| container.name.clone())
-                } else {
-                    Some(self.container_explorer.container_name.clone())
-                };
-                if let Some(name) = name {
-                    segments.push(format!(
-                        "{} {} {}",
-                        name,
-                        resources::BREADCRUMB_FILES_LABEL,
-                        self.container_explorer.current_path()
-                    ));
-                }
-            }
-            Screen::VolumeList => segments.push(resources::VOLUME_TITLE.to_string()),
-            Screen::VolumeDetails => {
-                segments.push(resources::VOLUME_TITLE.to_string());
-                if let Some(volume) = &self.volume_presenter.selected_volume {
-                    segments.push(format!(
-                        "{} {}",
-                        volume.name,
-                        resources::BREADCRUMB_DETAILS_LABEL
-                    ));
-                }
-            }
-            Screen::ImageList => segments.push(resources::IMAGE_TITLE.to_string()),
-            Screen::ImageDetails => {
-                segments.push(resources::IMAGE_TITLE.to_string());
-                if let Some(image) = &self.image_presenter.selected_image {
-                    segments.push(format!(
-                        "{} {}",
-                        image.full_name,
-                        resources::BREADCRUMB_DETAILS_LABEL
-                    ));
-                }
-            }
-            Screen::NetworkList => segments.push(resources::NETWORK_TITLE.to_string()),
-            Screen::NetworkDetails => {
-                segments.push(resources::NETWORK_TITLE.to_string());
-                if let Some(network) = &self.network_presenter.selected_network {
-                    segments.push(format!(
-                        "{} {}",
-                        network.name,
-                        resources::BREADCRUMB_DETAILS_LABEL
-                    ));
-                }
-            }
-            Screen::StackList => segments.push(resources::STACK_TITLE.to_string()),
-            Screen::StackContainers => {
-                segments.push(resources::STACK_TITLE.to_string());
-                if let Some(stack) = self.stack_presenter.selected_stack() {
-                    segments.push(format!(
-                        "{} {}",
-                        stack.name,
-                        resources::BREADCRUMB_CONTAINERS_LABEL
-                    ));
-                }
-            }
-        }
-        segments
-    }
-
     pub(crate) async fn load_containers(&mut self) {
         self.container_presenter.set_loading(true);
         match self.container_actions.load_containers().await {
@@ -1148,115 +1048,6 @@ impl App {
         }
     }
 
-    fn selected_exec_target(&self) -> Option<(String, ExecRefreshTarget)> {
-        match self.screen {
-            Screen::ContainerList => self
-                .container_presenter
-                .selected_container()
-                .map(|container| (container.id.clone(), ExecRefreshTarget::Containers)),
-            Screen::StackContainers => self
-                .stack_presenter
-                .selected_stack_container()
-                .map(|container| (container.id.clone(), ExecRefreshTarget::StackContainers)),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn open_exec_shell_dialog(&mut self) {
-        if let Some((container_id, refresh_target)) = self.selected_exec_target() {
-            self.exec_shell_dialog = Some(ExecShellDialog::new(container_id, refresh_target));
-        }
-    }
-
-    pub(crate) fn handle_exec_shell_action(&mut self, action: AppAction) {
-        let Some(dialog) = &mut self.exec_shell_dialog else {
-            return;
-        };
-
-        match action {
-            AppAction::NavigateUp => dialog.navigate_up(),
-            AppAction::NavigateDown => dialog.navigate_down(),
-            AppAction::Select => {
-                let request = dialog.build_request();
-                self.exec_shell_dialog = None;
-                self.pending_exec = Some(request);
-            }
-            AppAction::Back => {
-                self.exec_shell_dialog = None;
-            }
-            _ => {}
-        }
-    }
-
-    async fn execute_pending_exec(
-        &mut self,
-        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-        request: PendingExec,
-    ) -> io::Result<()> {
-        // Clear loading state before exec as per user requirement
-        // Exec spawns external process, spinner would be misleading
-        self.container_presenter.set_loading(false);
-        self.stack_presenter.set_loading(false);
-
-        let result = self.run_exec_command(terminal, &request)?;
-
-        match request.refresh_target {
-            ExecRefreshTarget::Containers => self.load_containers().await,
-            ExecRefreshTarget::StackContainers => self.refresh_stack_containers().await,
-        }
-
-        match result {
-            ExecCommandResult::Status(status) if status.success() => {}
-            ExecCommandResult::Status(status) => {
-                self.popup_message = Some(PopupMessage::Error(format!(
-                    "`docker exec` exited with status {status}"
-                )));
-            }
-            ExecCommandResult::SpawnError(e) => {
-                self.popup_message = Some(PopupMessage::Error(format_exec_error(&e)));
-            }
-        }
-
-        Ok(())
-    }
-
-    fn run_exec_command(
-        &mut self,
-        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-        request: &PendingExec,
-    ) -> io::Result<ExecCommandResult> {
-        self.suspend_tui(terminal)?;
-        let exec_result = build_exec_command(&self.exec_command_config, request).status();
-        let resume_result = self.resume_tui(terminal);
-        finalize_exec_command_result(exec_result, resume_result)
-    }
-    fn suspend_tui(
-        &mut self,
-        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    ) -> io::Result<()> {
-        disable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            LeaveAlternateScreen,
-            DisableMouseCapture
-        )?;
-        terminal.show_cursor()
-    }
-
-    fn resume_tui(
-        &mut self,
-        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    ) -> io::Result<()> {
-        enable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            EnterAlternateScreen,
-            EnableMouseCapture
-        )?;
-        terminal.hide_cursor()?;
-        terminal.clear()
-    }
-
     /// Highlights the current in-app text selection on a details screen and
     /// refreshes `details_selection_text` from the rendered buffer, so `y`
     /// copies exactly what is selected on screen.
@@ -1309,322 +1100,41 @@ impl App {
     }
 }
 
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    const GB: u64 = MB * 1024;
-
-    if bytes >= GB {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
-    } else {
-        format!("{} B", bytes)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyCode;
 
-    struct CwdGuard {
-        previous: std::path::PathBuf,
-    }
-
-    impl CwdGuard {
-        fn new(dir: &std::path::Path) -> Self {
-            let previous = std::env::current_dir().unwrap();
-            std::env::set_current_dir(dir).unwrap();
-            CwdGuard { previous }
-        }
-    }
-
-    impl Drop for CwdGuard {
-        fn drop(&mut self) {
-            std::env::set_current_dir(&self.previous).unwrap();
-        }
-    }
-
     use super::{
-        finalize_exec_command_result, finalize_run_result, format_bytes, App, ExecCommandConfig,
-        ExecCommandResult, ExecRefreshTarget, PendingFileOp, PendingFileOpKind, Screen,
+        finalize_run_result, App, ExecCommandConfig, PendingFileOp, PendingFileOpKind, Screen,
     };
     use crate::application::container::traits::MockContainerRepository;
     use crate::application::container::{
-        ContainerDto, ContainerRuntimeStatsDto, ContainerService, ContainerStatsEvent,
-        ContainerStatsSubscription, ContainerStatsUpdate, FileOpEvent, FileOpSubscription,
+        ContainerRuntimeStatsDto, ContainerStatsEvent, ContainerStatsSubscription,
+        ContainerStatsUpdate, FileOpEvent, FileOpSubscription,
     };
     use crate::application::image::traits::MockImageRepository;
-    use crate::application::image::{
-        ImageDto, ImagePullOutcome, ImagePullProgress, ImagePullSubscription, ImageService,
-    };
+    use crate::application::image::{ImagePullOutcome, ImagePullProgress, ImagePullSubscription};
     use crate::application::network::traits::MockNetworkRepository;
-    use crate::application::network::{NetworkContainerDto, NetworkDto, NetworkService};
     use crate::application::shared::PruneResultDto;
     use crate::application::stack::traits::MockStackRepository;
-    use crate::application::stack::{StackContainerDto, StackDto, StackService};
     use crate::application::volume::traits::MockVolumeRepository;
-    use crate::application::volume::{VolumeDto, VolumeService};
     use crate::domain::container::ContainerState;
     use crate::domain::image::{Image, ImageId, ImageSize};
-    use crate::domain::stack::{Stack, StackContainerState, StackName};
+    use crate::presentation::tui::common::test_fixtures::*;
     use crate::presentation::tui::common::PopupMessage;
     use crate::presentation::tui::common::{resources, AppAction};
     use crate::presentation::tui::confirm::{confirm_message, ConfirmAction};
-    use crate::presentation::tui::container::ContainerActions;
     use crate::presentation::tui::exec::{
-        build_exec_command, ExecShell, ExecShellDialog, PendingExec,
+        build_exec_command, finalize_exec_command_result, ExecCommandResult, ExecRefreshTarget,
+        ExecShell, ExecShellDialog, PendingExec,
     };
-    use crate::presentation::tui::image::ImageActions;
-    use crate::presentation::tui::network::NetworkActions;
-    use crate::presentation::tui::stack::StackActions;
-    use crate::presentation::tui::volume::VolumeActions;
     use chrono::Utc;
-    use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
+    use ratatui::{backend::TestBackend, Terminal};
+    use std::io;
     use std::os::unix::process::ExitStatusExt;
-    use std::{io, sync::Arc};
-
-    fn buffer_text(buffer: &Buffer) -> String {
-        buffer
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>()
-    }
-
-    fn make_container_dto() -> ContainerDto {
-        ContainerDto {
-            id: "abc123".to_string(),
-            short_id: "abc123".to_string(),
-            name: "web".to_string(),
-            image: "nginx:latest".to_string(),
-            state: ContainerState::Running,
-            status: "Up 5 minutes".to_string(),
-            created: "2024-01-01".to_string(),
-            ports: "80:80".to_string(),
-            networks: "bridge".to_string(),
-            can_start: false,
-            can_stop: true,
-            can_delete: true,
-            can_restart: true,
-            can_pause: true,
-            can_unpause: false,
-            env_vars: vec!["RUST_LOG=info".to_string()],
-            runtime_stats: Some(ContainerRuntimeStatsDto {
-                cpu_percent: 12.5,
-                memory_usage: crate::domain::shared::ByteSize::new(512 * 1024 * 1024),
-                memory_limit: crate::domain::shared::ByteSize::new(1024 * 1024 * 1024),
-                memory_percent: 50.0,
-                network_rx: crate::domain::shared::ByteSize::new(2_048),
-                network_tx: crate::domain::shared::ByteSize::new(1_024),
-            }),
-        }
-    }
-
-    fn make_stopped_container_dto() -> ContainerDto {
-        ContainerDto {
-            can_start: true,
-            can_stop: false,
-            can_pause: false,
-            can_unpause: false,
-            can_restart: false,
-            state: ContainerState::Stopped,
-            status: "Exited".to_string(),
-            ..make_container_dto()
-        }
-    }
-
-    fn make_volume_dto(in_use: bool, can_delete: bool) -> VolumeDto {
-        VolumeDto {
-            id: "vol-1".to_string(),
-            name: "db-data".to_string(),
-            driver: "local".to_string(),
-            mountpoint: "/var/lib/docker/volumes/db-data/_data".to_string(),
-            size: "10 MB".to_string(),
-            created: "2024-01-01".to_string(),
-            in_use,
-            linked_containers: if in_use {
-                vec!["/web".to_string(), "/worker".to_string()]
-            } else {
-                Vec::new()
-            },
-            can_delete,
-        }
-    }
-
-    fn make_image_dto(in_use: bool) -> ImageDto {
-        ImageDto {
-            id: "sha256:abc".to_string(),
-            short_id: "abc".to_string(),
-            repository: "nginx".to_string(),
-            tag: "latest".to_string(),
-            full_name: "nginx:latest".to_string(),
-            size: "12 MB".to_string(),
-            created: "2024-01-01".to_string(),
-            in_use,
-            is_dangling: false,
-            can_delete: true,
-        }
-    }
-
-    fn make_network_dto(builtin: bool, containers: usize) -> NetworkDto {
-        NetworkDto {
-            id: "net-1".to_string(),
-            name: if builtin {
-                "bridge".to_string()
-            } else {
-                "app-net".to_string()
-            },
-            driver: "bridge".to_string(),
-            scope: "local".to_string(),
-            internal: false,
-            attachable: false,
-            subnet: Some("172.20.0.0/16".to_string()),
-            gateway: Some("172.20.0.1".to_string()),
-            created: "2024-01-01".to_string(),
-            builtin,
-            containers: (0..containers)
-                .map(|index| NetworkContainerDto {
-                    name: format!("container-{index}"),
-                    ip: format!("172.20.0.{index}/16"),
-                })
-                .collect(),
-            can_delete: !builtin && containers == 0,
-            container_count: containers,
-        }
-    }
-
-    fn make_stack_container(can_start: bool, can_stop: bool) -> StackContainerDto {
-        StackContainerDto {
-            id: "stack-1".to_string(),
-            name: "web".to_string(),
-            image: "nginx:latest".to_string(),
-            state: if can_stop {
-                StackContainerState::Running
-            } else {
-                StackContainerState::Stopped
-            },
-            status: if can_stop {
-                "Up".to_string()
-            } else {
-                "Exited".to_string()
-            },
-            ports: "80/tcp".to_string(),
-            can_start,
-            can_stop,
-            can_restart: can_stop,
-            can_pause: can_stop,
-            can_unpause: false,
-            runtime_stats: None,
-        }
-    }
-
-    fn make_stack_container_with_image(
-        image: &str,
-        can_start: bool,
-        can_stop: bool,
-    ) -> StackContainerDto {
-        StackContainerDto {
-            image: image.to_string(),
-            ..make_stack_container(can_start, can_stop)
-        }
-    }
-
-    fn make_stack_dto(containers: Vec<StackContainerDto>) -> StackDto {
-        StackDto {
-            name: "compose-app".to_string(),
-            container_count: containers.len(),
-            running_count: containers
-                .iter()
-                .filter(|container| container.can_stop)
-                .count(),
-            containers,
-        }
-    }
-
-    fn make_image() -> Image {
-        Image::new(
-            ImageId::new("sha256:abc").unwrap(),
-            "nginx",
-            "latest",
-            ImageSize::new(1_000_000),
-            Utc::now(),
-        )
-    }
-
-    fn make_stack(containers: usize) -> Stack {
-        let domain_containers = (0..containers)
-            .map(|index| {
-                crate::domain::stack::StackContainer::new(
-                    format!("id-{index}"),
-                    format!("svc-{index}"),
-                    "nginx:latest",
-                    crate::domain::stack::StackContainerState::Running,
-                    "Up",
-                    "80/tcp",
-                )
-            })
-            .collect();
-        Stack::new(StackName::new("compose-app").unwrap(), domain_containers)
-    }
-
-    fn build_app(
-        container_repo: MockContainerRepository,
-        volume_repo: MockVolumeRepository,
-        image_repo: MockImageRepository,
-        stack_repo: MockStackRepository,
-        network_repo: MockNetworkRepository,
-    ) -> App {
-        let container_actions =
-            ContainerActions::new(ContainerService::new(Arc::new(container_repo)));
-        let volume_actions = VolumeActions::new(VolumeService::new(Arc::new(volume_repo)));
-        let image_actions = ImageActions::new(ImageService::new(Arc::new(image_repo)));
-        let stack_actions = StackActions::new(StackService::new(Arc::new(stack_repo)));
-        let network_actions = NetworkActions::new(NetworkService::new(Arc::new(network_repo)));
-        App::new(
-            container_actions,
-            volume_actions,
-            image_actions,
-            stack_actions,
-            network_actions,
-            ExecCommandConfig::new("unix:///var/run/docker.sock"),
-        )
-    }
-
-    fn expect_empty_stats_subscription(mock: &mut MockContainerRepository, times: usize) {
-        mock.expect_subscribe_stats()
-            .times(times)
-            .returning(|_| Ok(ContainerStatsSubscription::empty()));
-    }
-
-    fn empty_app() -> App {
-        build_app(
-            MockContainerRepository::new(),
-            MockVolumeRepository::new(),
-            MockImageRepository::new(),
-            MockStackRepository::new(),
-            MockNetworkRepository::new(),
-        )
-    }
-
-    fn render_app(app: &mut App) -> String {
-        let backend = TestBackend::new(100, 20);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| app.render(frame)).unwrap();
-        buffer_text(terminal.backend().buffer())
-    }
-
-    fn render_app_wide(app: &mut App) -> String {
-        let backend = TestBackend::new(140, 20);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| app.render(frame)).unwrap();
-        buffer_text(terminal.backend().buffer())
-    }
 
     #[test]
-    fn test_new_render_confirm_message_and_format_bytes() {
+    fn test_new_render_confirm_message() {
         let mut app = empty_app();
         let rendered = render_app(&mut app);
         assert_eq!(app.screen, Screen::MainMenu);
@@ -1643,11 +1153,6 @@ mod tests {
             confirm_message(ConfirmAction::StackContainersRemoveAll),
             resources::REMOVE_ALL_STACK_CONTAINERS_MESSAGE
         );
-
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(2 * 1024), "2.0 KB");
-        assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
-        assert_eq!(format_bytes(4 * 1024 * 1024 * 1024), "4.0 GB");
     }
 
     #[test]

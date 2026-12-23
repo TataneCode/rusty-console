@@ -5,12 +5,11 @@ use crate::application::container::{
     parse_port_mappings, CreateContainerRequest, FILE_VIEW_MAX_BYTES, FILE_VIEW_PAGE_SCROLL,
 };
 use crate::presentation::tui::app::{
-    format_bytes, AddDialog, AddDialogKind, App, PendingFileOp, PendingFileOpKind,
-    PendingImagePull, Screen,
+    AddDialog, AddDialogKind, App, PendingFileOp, PendingFileOpKind, PendingImagePull, Screen,
 };
 use crate::presentation::tui::common::{
-    copy_text, map_key_to_action, read_text, resources, AppAction, FilterState, InputDialogState,
-    PopupMessage,
+    copy_text, format_bytes, map_key_to_action, read_text, resources, AppAction, FilterState,
+    InputDialogState, PopupMessage,
 };
 use crate::presentation::tui::confirm::ConfirmAction;
 use crate::presentation::tui::network::{network_container_line, network_details_text};

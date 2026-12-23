@@ -298,3 +298,68 @@ impl App {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::container::FileOpSubscription;
+    use crate::presentation::tui::app::PendingFileOp;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use crate::presentation::tui::common::AppAction;
+    #[tokio::test]
+    async fn test_drain_file_ops_disconnected_shows_error_popup() {
+        let mut app = explorer_app();
+        app.screen = Screen::ContainerList;
+        app.container_presenter
+            .set_containers(vec![make_container_dto()]);
+        app.handle_container_list_action(AppAction::BrowseFiles)
+            .await;
+
+        // Drop the sender side without sending: the channel disconnects.
+        app.take_pending_file_op();
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        drop(sender);
+        app.pending_file_op = Some(PendingFileOp {
+            subscription: FileOpSubscription::new(
+                receiver,
+                tokio::spawn(std::future::pending::<()>()),
+            ),
+            kind: PendingFileOpKind::Navigate,
+        });
+        drain_pending_file_ops(&mut app).await;
+        assert!(app.pending_file_op.is_none());
+        assert!(!app.container_explorer.is_loading());
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => {
+                assert!(msg.contains("ended unexpectedly"), "got: {msg}")
+            }
+            other => panic!("expected error popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_explorer_read_error_shows_popup() {
+        let mut app = explorer_app();
+        app.screen = Screen::ContainerList;
+        app.container_presenter
+            .set_containers(vec![make_container_dto()]);
+        app.handle_container_list_action(AppAction::BrowseFiles)
+            .await;
+
+        app.take_pending_file_op();
+        app.pending_file_op = Some(PendingFileOp {
+            subscription: FileOpSubscription::completed(FileOpEvent::FileReadCompleted {
+                path: "/x".to_string(),
+                result: Err(crate::application::error::AppError::repository("gone")),
+            }),
+            kind: PendingFileOpKind::Read,
+        });
+        drain_pending_file_ops(&mut app).await;
+        assert!(app.pending_file_op.is_none());
+        assert!(!app.container_explorer.is_loading());
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("gone")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+    }
+}

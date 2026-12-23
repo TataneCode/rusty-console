@@ -24,7 +24,7 @@ Aucune couche externe ne peut importer une couche interne. L'UI ne voit jamais l
 | Coder — couche domain | `rules/domain.md` + les fichiers du périmètre | les autres couches |
 | Coder — couche application | `rules/application.md` + `traits.rs` du domaine | `03_infrastructure` |
 | Coder — couche infrastructure | `rules/infrastructure.md` (spécificités Bollard 0.18) | `04_presentation` |
-| Coder — UI | `rules/presentation.md` + la triade presenter/view/actions | `01_domain` directement |
+| Coder — UI | `rules/presentation.md` + la structure presenter/view/actions/router/app | `01_domain` directement |
 | Écrire des tests | `rules/testing.md` + skill `rust-testing` | — |
 | Livraison / qualité | `rules/quality.md` (5 commandes, dans l'ordre) | — |
 | Reviewer un diff / une PR | `/self-review` puis `/review` + `rules/` | — |
@@ -40,7 +40,7 @@ Aucune couche externe ne peut importer une couche interne. L'UI ne voit jamais l
 | `src/01_domain/` | Entités, value objects, invariants. Rust pur, zéro crate externe (thiserror toléré). |
 | `src/02_application/` | Traits repository (ports), services stateless, DTOs, mappers domain→DTO. |
 | `src/03_infrastructure/` | Adapters Bollard, mappers Docker API→domain. Seule couche connaissant `bollard`. |
-| `src/04_presentation/` | Ratatui. Triade `presenter.rs` / `view.rs` / `actions.rs` par area (container, image, volume, stack) + `common/` (spinner, keys, list, filter, sort, action_bar, breadcrumb…). |
+| `src/04_presentation/` | Ratatui. Par area (container, image, volume, stack, network) : `presenter.rs` / `view.rs` / `actions.rs` / `router.rs` (handlers d'écran) / `app.rs` (load_*, drains, render_*_screen), en `impl App` pour les deux derniers. `tui/app.rs` + `tui/router.rs` = composition racine (Screen, App, boucle, dispatch). `common/` : spinner, keys, list, filter, sort, action_bar, breadcrumb, stats, details, overlays, add_dialog, format + `test_fixtures.rs` (fixtures de tests `App`, cfg(test)). |
 | `src/main.rs` | Wiring DI manuel : `DockerClient → Arc<*Adapter> → *Service → *Actions → App::new(...)`. |
 | `tests/` | IT : `tests/common/mod.rs::build_app()` (vrais adapters, client bollard lazy — pas de démon requis), `TestBackend`. |
 | `rules/` | **Source unique de vérité** des règles par couche + qualité + tests. |

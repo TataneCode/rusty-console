@@ -113,6 +113,8 @@ pub fn render_help_popup(frame: &mut Frame, help_text: &str, state: &mut HelpPop
 #[cfg(test)]
 mod tests {
     use super::{help_popup_lines, render_help_popup, HelpPopupState};
+    use crate::presentation::tui::app::Screen;
+    use crate::presentation::tui::common::test_fixtures::*;
     use ratatui::{backend::TestBackend, buffer::Buffer, style::Color, Terminal};
 
     fn buffer_text(buffer: &Buffer) -> String {
@@ -253,5 +255,22 @@ mod tests {
             !text.contains("c1: A"),
             "first command scrolled out of view"
         );
+    }
+
+    #[test]
+    fn test_help_popup_renders_full_command_list_of_current_screen() {
+        let mut app = empty_app();
+        app.screen = Screen::VolumeList;
+        app.help_popup_open = true;
+
+        let rendered = render_app_wide(&mut app);
+        assert!(rendered.contains("Keybindings"));
+        assert!(rendered.contains("Esc/Space: Close"));
+        for command in ["X: Prune", "d: Delete", "o: Sort", "Enter: Details"] {
+            assert!(
+                rendered.contains(command),
+                "missing {command} in {rendered}"
+            );
+        }
     }
 }

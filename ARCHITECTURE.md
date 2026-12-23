@@ -101,13 +101,18 @@ Adapts the Docker daemon API to the application's repository traits using [bolla
 
 Presentation layer built on [ratatui](https://crates.io/crates/ratatui).
 
-- **`tui/app`** — `App` struct owns a `Screen` state-machine enum and runs the main event loop. Overlay states (`confirm_dialog`, `popup_message`, exec shell picker) are evaluated before any screen-specific handler.
+- **`tui/app`** — `App` struct owns a `Screen` state-machine enum and runs the main event loop. Since ADR-004 it is a slim composition root: overlay states (`confirm_dialog`, `popup_message`, exec shell picker) are evaluated before any screen-specific handler, and `render()`/`handle_action()` only dispatch to per-feature methods.
 - **Screens** — `MainMenu`, `ContainerList`, `ContainerLogs`, `ContainerDetails`, `VolumeList`, `ImageList`, `ImageDetails`, `NetworkList`, `NetworkDetails`, `StackList`, `StackContainers`.
-- **Per-feature triad** (e.g. `04_presentation/tui/container/`):
+- **Per-feature modules** (e.g. `04_presentation/tui/container/`):
   - `presenter.rs` — holds display state (selected item, scroll offset, loaded data)
   - `view.rs` — pure ratatui widget composition functions
-  - `actions.rs` — async wrappers around application services; called from `app.rs` event handlers
-- **`tui/common/`** — shared widgets, colour theme, and `keys.rs` which maps raw `KeyEvent`s to `AppAction` variants. The `Theme::section_block` helper centralizes the homogeneous section design (rounded full borders, white borders, horizontal padding) used by the breadcrumb bar, every content block, and the action bar.
+  - `actions.rs` — async wrappers around application services
+  - `router.rs` — per-screen action handlers, as `impl App` blocks (ADR-004)
+  - `app.rs` — use-case coordination (`load_*`, async drains, `render_*_screen` methods), as `impl App` blocks (ADR-004)
+
+  Feature-level `app.rs`/`router.rs` are distinct from the composition shell `tui/app.rs`/`tui/router.rs`; imports always use full paths (e.g. `crate::presentation::tui::container::app` vs `crate::presentation::tui::app`).
+- **`tui/router.rs`** — slim dispatch shell: `handle_action` (overlay precedence + screen dispatch), `current_help_text`, `has_modal_overlay` (ADR-004).
+- **`tui/common/`** — shared widgets, colour theme, and `keys.rs` which maps raw `KeyEvent`s to `AppAction` variants. Also hosts cross-feature `impl App` behavior: `stats.rs` (live stats subscription), `details.rs` (details-screen selection), `overlays.rs` (modal overlays), `add_dialog.rs` (add dialog + pull/create workflow), `filter.rs`/`clipboard.rs` (input handling), `menu.rs` (main menu handler), `breadcrumb.rs` (breadcrumb segments), `format.rs` (`format_bytes`), and `test_fixtures.rs` (shared `App` test fixtures, `#[cfg(test)]` only). The `Theme::section_block` helper centralizes the homogeneous section design (rounded full borders, white borders, horizontal padding) used by the breadcrumb bar, every content block, and the action bar.
 
 ## Data flow
 
@@ -230,3 +235,20 @@ This log records significant structural decisions and refactorings. Each entry i
 5. Stack-level actions (`S`, `Ctrl+S`, `D`) are removed from the drill-down screen and `D` Remove All is added to the stack list with the existing confirmation dialog.
 
 **Rationale**: extends ADR-002 to presenter sub-lists instead of duplicating list state a second time. Keeping the drill-down as a plain `Vec` would have re-created the exact drift ADR-002 eliminated (the two container screens diverging in columns, filter, sort and chrome). Composition keeps the presenter/view/actions triad and the inward dependency flow intact; the functional choices (which keys, which actions) are documented in `MANUAL.md` and the feature plan `docs/plans/stack_containers_homogeneity_2026-10-26.md`.
+
+### ADR-004 — God object `App` split into per-feature `impl App` modules (2026-12-23)
+
+**Status**: accepted
+
+**Context**: `tui/app.rs` (4727 lines) and `tui/router.rs` (1576 lines, zero co-located tests) concentrated the whole presentation layer: the `Screen` state machine, six presenters, five action wrappers, async subscriptions, dialogs, per-screen handlers, `load_*`/drain methods and the full `render()` match. The app.rs/router.rs split was horizontal (two `impl App` blocks), not vertical by feature, and router.rs had no co-located tests. Every new feature made the file larger and riskier (audit finding, `docs/audit_global_2026-12-22.md`).
+
+**Decision**: distribute `impl App` blocks into per-feature modules — `router.rs` (per-screen action handlers) and `app.rs` (use-case coordination: `load_*`, drains, `render_*_screen`) inside each feature directory, plus cross-feature behavior in `tui/common/` (`stats.rs`, `details.rs`, `overlays.rs`, `add_dialog.rs`, `filter.rs`, `clipboard.rs`, `menu.rs`, `breadcrumb.rs`, `format.rs`). `tui/app.rs` keeps only the composition root (`Screen`, `App`, `new`, event loop, dispatch) and `tui/router.rs` only the dispatch shell. Rust allows inherent impls in several modules of the same crate, so no field moves were needed; visibilities were widened to `pub(crate)` only where cross-module calls required it. Tests follow their methods into the owning module; shared fixtures live in `common/test_fixtures.rs` (`#[cfg(test)]`); render-integration and cross-feature tests stay in `app.rs`.
+
+**Consequences**:
+
+1. `app.rs`: 4727 → 1055 lines (335 of code); `router.rs`: 1576 → 158 lines.
+2. Each feature owns its handler + coordination + render methods + their tests; `router.rs` gains co-located tests for the first time.
+3. Behavior strictly unchanged: 685 tests pass before and after, verified by exhaustive byte-level comparison of moved code and tests against `main`.
+4. `rules/presentation.md`, `CONTEXT.md` and this document updated to describe the new structure.
+
+**Rationale**: the numbered layer-first layout (ADR-001) made layers visible; this ADR makes features visible inside the presentation layer, the same way ADR-002/003 made list state shared instead of duplicated. Composition via distributed `impl App` blocks was preferred over moving fields into sub-structs (phase 2, still open) because it keeps the diff mechanical, reviewable and revertible stage by stage. Plan: `docs/plans/app_god_object_2026-12-22.md`; PR: #53.

@@ -14,6 +14,7 @@ pub mod progress_bar;
 pub mod resources;
 pub mod sort;
 pub mod spinner;
+pub mod stats;
 pub mod theme;
 pub mod widgets;
 

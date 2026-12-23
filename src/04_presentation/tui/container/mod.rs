@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod app;
 pub mod explorer_presenter;
 pub mod presenter;
 pub mod router;

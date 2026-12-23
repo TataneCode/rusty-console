@@ -1,12 +1,9 @@
 //! Screen routing: maps user actions to screen-specific handlers.
 
-use crate::application::container::ContainerStatsEvent;
 use crate::application::container::FILE_VIEW_PAGE_SCROLL;
 use crate::presentation::tui::app::{App, Screen};
-use crate::presentation::tui::common::{resources, AppAction, PopupMessage};
+use crate::presentation::tui::common::{resources, AppAction};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-
-use tokio::sync::mpsc::error::TryRecvError;
 
 impl App {
     pub async fn handle_action(&mut self, action: AppAction) {
@@ -216,46 +213,5 @@ impl App {
             || self.exec_shell_dialog.is_some()
             || self.add_dialog.is_some()
             || self.help_popup_open
-    }
-
-    pub(crate) fn drain_container_stats(&mut self) {
-        let mut drained_events = Vec::new();
-        let mut disconnected = false;
-
-        if let Some(subscription) = self.container_stats_subscription.as_mut() {
-            loop {
-                match subscription.try_recv() {
-                    Ok(event) => drained_events.push(event),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if disconnected {
-            self.container_stats_subscription = None;
-            self.container_presenter.clear_runtime_stats();
-            self.stack_presenter.clear_runtime_stats();
-        }
-
-        for event in drained_events {
-            match event {
-                ContainerStatsEvent::Update(update) => {
-                    self.container_presenter.apply_stats_update(update.clone());
-                    self.stack_presenter.apply_stats_update(update);
-                }
-                ContainerStatsEvent::Error {
-                    container_id,
-                    message,
-                } => {
-                    self.popup_message = Some(PopupMessage::Error(format!(
-                        "Stats stream failed for {container_id}: {message}"
-                    )));
-                }
-            }
-        }
     }
 }

@@ -1,9 +1,7 @@
 //! Container screen routing: container list, logs and file explorer handlers.
 
 use crate::application::container::FILE_VIEW_MAX_BYTES;
-use crate::presentation::tui::app::{
-    App, PendingFileOp, PendingFileOpKind, Screen,
-};
+use crate::presentation::tui::app::{App, PendingFileOp, PendingFileOpKind, Screen};
 use crate::presentation::tui::common::{copy_text, resources, AppAction, PopupMessage};
 use crate::presentation::tui::confirm::ConfirmAction;
 

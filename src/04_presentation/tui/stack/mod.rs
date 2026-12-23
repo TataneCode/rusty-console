@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod presenter;
+pub mod router;
 pub mod view;
 
 pub use actions::StackActions;

@@ -1,4 +1,5 @@
-use super::{render_action_bar, resources, split_menu_area, Theme};
+use super::{render_action_bar, resources, split_menu_area, AppAction, Theme};
+use crate::presentation::tui::app::{App, Screen};
 use ratatui::{
     layout::Rect,
     widgets::{List, ListItem, ListState, Paragraph},
@@ -26,6 +27,64 @@ pub fn render_main_menu(frame: &mut Frame, area: Rect, state: &mut ListState) {
 
     frame.render_stateful_widget(list, menu_area, state);
     render_action_bar(frame, help_area, resources::MAIN_MENU_HELP);
+}
+
+impl App {
+    pub(crate) async fn handle_main_menu_action(&mut self, action: AppAction) {
+        match action {
+            AppAction::NavigateUp => {
+                if let Some(selected) = self.menu_state.selected() {
+                    let last_index = resources::MAIN_MENU_ITEMS.len() - 1;
+                    let new_selected = if selected == 0 {
+                        last_index
+                    } else {
+                        selected - 1
+                    };
+                    self.menu_state.select(Some(new_selected));
+                }
+            }
+            AppAction::NavigateDown => {
+                if let Some(selected) = self.menu_state.selected() {
+                    let last_index = resources::MAIN_MENU_ITEMS.len() - 1;
+                    let new_selected = if selected >= last_index {
+                        0
+                    } else {
+                        selected + 1
+                    };
+                    self.menu_state.select(Some(new_selected));
+                }
+            }
+            AppAction::Select => {
+                if let Some(selected) = self.menu_state.selected() {
+                    match selected {
+                        0 => {
+                            self.screen = Screen::ContainerList;
+                            self.load_containers().await;
+                        }
+                        1 => {
+                            self.screen = Screen::VolumeList;
+                            self.load_volumes().await;
+                        }
+                        2 => {
+                            self.screen = Screen::ImageList;
+                            self.load_images().await;
+                        }
+                        3 => {
+                            self.screen = Screen::StackList;
+                            self.load_stacks().await;
+                        }
+                        4 => {
+                            self.screen = Screen::NetworkList;
+                            self.load_networks().await;
+                        }
+                        5 => self.should_quit = true,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

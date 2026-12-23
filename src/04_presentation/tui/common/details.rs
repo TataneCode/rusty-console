@@ -27,6 +27,7 @@ impl App {
             _ => {}
         }
     }
+
     /// Updates the in-app text selection on the details screens from a mouse
     /// event: left-button down starts a selection, drag extends it. Other
     /// screens and modal overlays ignore the mouse.
@@ -54,6 +55,7 @@ impl App {
             _ => {}
         }
     }
+
     /// Copies the current in-app text selection of a details screen. Without a
     /// selection this is a no-op (same as `CopyLogLine` without a selected
     /// line).
@@ -62,6 +64,7 @@ impl App {
             self.copy_to_clipboard(&text);
         }
     }
+
     /// Highlights the current in-app text selection on a details screen and
     /// refreshes `details_selection_text` from the rendered buffer, so `y`
     /// copies exactly what is selected on screen.
@@ -202,7 +205,7 @@ mod tests {
             Screen::NetworkDetails,
         ] {
             let mut app = empty_app();
-            app.screen = screen.clone();
+            app.screen = screen;
             match &screen {
                 Screen::ContainerDetails => {
                     app.container_presenter.set_details(make_container_dto())

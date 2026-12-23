@@ -24,7 +24,7 @@ use crossterm::{
 use ratatui::{backend::CrosstermBackend, widgets::ListState, Frame, Terminal};
 use std::io;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     MainMenu,
     ContainerList,
@@ -300,7 +300,7 @@ impl App {
             rest
         };
 
-        match self.screen.clone() {
+        match self.screen {
             Screen::MainMenu => render_main_menu(frame, content_area, &mut self.menu_state),
             Screen::ContainerList => {
                 self.render_container_list_screen(frame, content_area, spinner_char)

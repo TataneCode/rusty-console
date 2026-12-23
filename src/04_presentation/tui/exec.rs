@@ -280,9 +280,7 @@ impl App {
         terminal.hide_cursor()?;
         terminal.clear()
     }
-}
 
-impl App {
     pub(crate) fn render_exec_shell_dialog_overlay(&mut self, frame: &mut Frame) {
         if let Some(dialog) = &mut self.exec_shell_dialog {
             render_selection_dialog(

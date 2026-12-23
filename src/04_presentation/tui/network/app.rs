@@ -15,9 +15,7 @@ impl App {
         }
         self.network_presenter.set_loading(false);
     }
-}
 
-impl App {
     pub(crate) fn render_network_list_screen(
         &mut self,
         frame: &mut Frame,

@@ -15,9 +15,7 @@ impl App {
         }
         self.volume_presenter.set_loading(false);
     }
-}
 
-impl App {
     pub(crate) fn render_volume_list_screen(
         &mut self,
         frame: &mut Frame,

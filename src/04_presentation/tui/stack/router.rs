@@ -79,6 +79,7 @@ impl App {
             _ => {}
         }
     }
+
     pub(crate) async fn handle_stack_containers_action(&mut self, action: AppAction) {
         match action {
             AppAction::Back => {

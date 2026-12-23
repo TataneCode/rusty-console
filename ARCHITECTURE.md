@@ -109,6 +109,8 @@ Presentation layer built on [ratatui](https://crates.io/crates/ratatui).
   - `actions.rs` — async wrappers around application services
   - `router.rs` — per-screen action handlers, as `impl App` blocks (ADR-004)
   - `app.rs` — use-case coordination (`load_*`, async drains, `render_*_screen` methods), as `impl App` blocks (ADR-004)
+
+  Feature-level `app.rs`/`router.rs` are distinct from the composition shell `tui/app.rs`/`tui/router.rs`; imports always use full paths (e.g. `crate::presentation::tui::container::app` vs `crate::presentation::tui::app`).
 - **`tui/router.rs`** — slim dispatch shell: `handle_action` (overlay precedence + screen dispatch), `current_help_text`, `has_modal_overlay` (ADR-004).
 - **`tui/common/`** — shared widgets, colour theme, and `keys.rs` which maps raw `KeyEvent`s to `AppAction` variants. Also hosts cross-feature `impl App` behavior: `stats.rs` (live stats subscription), `details.rs` (details-screen selection), `overlays.rs` (modal overlays), `add_dialog.rs` (add dialog + pull/create workflow), `filter.rs`/`clipboard.rs` (input handling), `menu.rs` (main menu handler), `breadcrumb.rs` (breadcrumb segments), `format.rs` (`format_bytes`), and `test_fixtures.rs` (shared `App` test fixtures, `#[cfg(test)]` only). The `Theme::section_block` helper centralizes the homogeneous section design (rounded full borders, white borders, horizontal padding) used by the breadcrumb bar, every content block, and the action bar.
 

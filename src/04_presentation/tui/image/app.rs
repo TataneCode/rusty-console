@@ -16,6 +16,7 @@ impl App {
         }
         self.image_presenter.set_loading(false);
     }
+
     pub(crate) async fn drain_image_pull(&mut self) {
         let Some(pending) = self.pending_image_pull.as_mut() else {
             return;
@@ -67,6 +68,7 @@ impl App {
             }
         }
     }
+
     async fn finish_pending_container_create(&mut self, pull_ok: bool) {
         self.set_container_list_loading(false);
         let Some(request) = self.pending_create_after_pull.take() else {
@@ -96,14 +98,13 @@ impl App {
             }
         }
     }
+
     fn take_pending_image_pull(&mut self) {
         self.pending_image_pull.take();
         self.image_presenter.clear_pull_progress();
         self.image_presenter.set_loading(false);
     }
-}
 
-impl App {
     pub(crate) fn render_image_list_screen(
         &mut self,
         frame: &mut Frame,

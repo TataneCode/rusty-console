@@ -21,6 +21,7 @@ impl App {
             _ => {}
         }
     }
+
     pub(crate) fn restore_selected_image_details(&mut self) {
         let full_name = self
             .image_presenter
@@ -48,6 +49,7 @@ impl App {
             }
         }
     }
+
     pub(crate) async fn handle_image_list_action(&mut self, action: AppAction) {
         match action {
             AppAction::Back => self.screen = Screen::MainMenu,
@@ -77,6 +79,7 @@ impl App {
             _ => {}
         }
     }
+
     async fn pull_selected_image(&mut self) {
         if self.pending_image_pull.is_some() {
             return;

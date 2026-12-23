@@ -53,6 +53,7 @@ impl App {
             }
         }
     }
+
     /// Copies a field value in input mode; only failures raise a popup (a
     /// success popup would swallow the next keypress of the open input).
     fn copy_input_value(&mut self, value: &str) {
@@ -62,6 +63,7 @@ impl App {
             ));
         }
     }
+
     /// Handles the clipboard shortcuts (Ctrl+Shift+C/X/V) while a text input
     /// is active (add dialog, filter or log search): copy / cut (copy + clear)
     /// / paste (append at the end) the focused field. Returns true when the

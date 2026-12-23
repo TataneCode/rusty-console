@@ -43,6 +43,7 @@ impl App {
             _ => {}
         }
     }
+
     pub(crate) async fn handle_network_details_action(&mut self, action: AppAction) {
         match action {
             AppAction::Back => {
@@ -85,6 +86,7 @@ impl App {
             _ => {}
         }
     }
+
     /// Reloads networks and restores the details view for the currently
     /// selected network, falling back to the list screen if it disappeared.
     pub(crate) async fn refresh_network_details(&mut self) {

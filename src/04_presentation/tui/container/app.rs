@@ -22,6 +22,7 @@ impl App {
         }
         self.container_presenter.set_loading(false);
     }
+
     pub(crate) async fn load_container_details(&mut self, id: &str) {
         self.container_presenter.set_loading(true);
         match self.container_actions.load_container_details(id).await {
@@ -35,6 +36,7 @@ impl App {
         }
         self.container_presenter.set_loading(false);
     }
+
     pub(crate) async fn load_container_logs(&mut self, container: &ContainerDto) {
         self.container_presenter.set_loading(true);
         match self.container_actions.load_logs(container, Some(500)).await {
@@ -43,6 +45,7 @@ impl App {
         }
         self.container_presenter.set_loading(false);
     }
+
     pub(crate) async fn load_container_logs_by(&mut self, id: &str, name: &str) {
         self.container_presenter.set_loading(true);
         match self
@@ -55,6 +58,7 @@ impl App {
         }
         self.container_presenter.set_loading(false);
     }
+
     pub(crate) async fn toggle_container(&mut self, container: &ContainerDto) {
         self.container_presenter.set_loading(true);
         let result = if container.can_stop {
@@ -74,6 +78,7 @@ impl App {
             }
         }
     }
+
     pub(crate) async fn pause_unpause_container(&mut self, container: &ContainerDto) {
         self.container_presenter.set_loading(true);
         let result = if container.can_pause {
@@ -95,6 +100,7 @@ impl App {
             }
         }
     }
+
     pub(crate) async fn restart_container(&mut self, container: &ContainerDto) {
         if !container.can_restart {
             return;
@@ -113,12 +119,14 @@ impl App {
             }
         }
     }
+
     pub(crate) fn set_container_list_loading(&mut self, loading: bool) {
         match self.screen {
             Screen::StackContainers => self.stack_presenter.containers.set_loading(loading),
             _ => self.container_presenter.set_loading(loading),
         }
     }
+
     /// Polls the pending background file operation (explorer listing, file
     /// read) and applies its result once it completes.
     pub(crate) async fn drain_file_ops(&mut self) {
@@ -166,6 +174,7 @@ impl App {
             FileOpEvent::CopyCompleted { .. } => {}
         }
     }
+
     /// Polls the pending background host copy (if any) and shows the result
     /// popup once it finishes. A copy is never cancelled by leaving the
     /// explorer, so it runs to completion even when the user navigates away.
@@ -204,14 +213,13 @@ impl App {
             }
         }
     }
+
     pub(crate) fn take_pending_file_op(&mut self) {
         if let Some(mut pending) = self.pending_file_op.take() {
             pending.subscription.abort();
         }
     }
-}
 
-impl App {
     pub(crate) fn render_container_list_screen(
         &mut self,
         frame: &mut Frame,

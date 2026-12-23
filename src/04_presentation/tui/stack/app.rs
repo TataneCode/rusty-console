@@ -17,6 +17,7 @@ impl App {
         }
         self.stack_presenter.set_loading(false);
     }
+
     pub(crate) async fn refresh_stack_containers(&mut self) {
         self.stack_presenter.containers.set_loading(true);
         let selected_stack_name = self
@@ -37,9 +38,7 @@ impl App {
         self.stack_presenter.containers.set_loading(false);
         self.refresh_container_stats_subscription().await;
     }
-}
 
-impl App {
     pub(crate) fn render_stack_list_screen(
         &mut self,
         frame: &mut Frame,

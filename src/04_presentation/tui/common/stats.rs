@@ -53,11 +53,13 @@ impl App {
             }
         }
     }
+
     pub(crate) fn stop_container_stats_subscription(&mut self) {
         if let Some(mut subscription) = self.container_stats_subscription.take() {
             subscription.abort();
         }
     }
+
     pub(crate) fn drain_container_stats(&mut self) {
         let mut drained_events = Vec::new();
         let mut disconnected = false;

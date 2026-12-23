@@ -69,6 +69,7 @@ impl App {
             _ => false,
         }
     }
+
     /// Returns true if the key was consumed by the filter input.
     pub fn handle_filter_key(&mut self, code: KeyCode) -> bool {
         match code {
@@ -117,6 +118,7 @@ impl App {
             _ => false,
         }
     }
+
     /// Mutable access to the filter/search input active on the current screen.
     pub(crate) fn active_filter_mut(&mut self) -> Option<&mut FilterState> {
         match self.screen {

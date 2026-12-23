@@ -14,6 +14,7 @@ impl App {
     pub fn is_add_dialog_submitting(&self) -> bool {
         self.pending_create_after_pull.is_some() || self.pending_image_pull.is_some()
     }
+
     pub fn handle_add_dialog_key(&mut self, code: KeyCode) -> bool {
         if self.add_dialog.is_none() {
             return false;
@@ -31,6 +32,7 @@ impl App {
         }
         true
     }
+
     pub(crate) async fn handle_add_dialog_action(&mut self, action: AppAction) {
         if self.is_add_dialog_submitting() {
             return;
@@ -51,6 +53,7 @@ impl App {
             _ => {}
         }
     }
+
     async fn confirm_add_dialog(&mut self) {
         let Some(dialog) = self.add_dialog.as_ref() else {
             return;
@@ -92,6 +95,7 @@ impl App {
             }
         }
     }
+
     pub(crate) fn open_add_dialog(&mut self) {
         if self.is_add_dialog_submitting() {
             return;
@@ -110,6 +114,7 @@ impl App {
             state: InputDialogState::new(field_count),
         });
     }
+
     pub(crate) async fn start_image_pull(&mut self, image_refs: Vec<String>) {
         if self.pending_image_pull.is_some() {
             return;
@@ -126,11 +131,13 @@ impl App {
             }
         }
     }
+
     async fn start_container_pull_then_create(&mut self, request: CreateContainerRequest) {
         self.pending_create_after_pull = Some(request);
         self.set_container_list_loading(true);
         self.start_image_pull_for_create().await;
     }
+
     async fn start_image_pull_for_create(&mut self) {
         if self.pending_image_pull.is_some() {
             return;
@@ -153,9 +160,7 @@ impl App {
             }
         }
     }
-}
 
-impl App {
     pub(crate) fn render_add_dialog_overlay(&mut self, frame: &mut Frame, spinner_char: &str) {
         if let Some(dialog) = self.add_dialog.as_ref() {
             let focused = dialog.state.focused_index();

@@ -145,9 +145,7 @@ impl App {
             Screen::StackContainers => Some(resources::STACK_CONTAINERS_HELP),
         }
     }
-}
 
-impl App {
     pub fn has_modal_overlay(&self) -> bool {
         self.popup_message.is_some()
             || self.confirm_dialog.is_some()
@@ -175,6 +173,7 @@ mod tests {
         ExecShellDialog,
         AddDialog,
     }
+
     #[tokio::test]
     async fn test_help_popup_scrolls_with_navigation_keys() {
         let mut app = empty_app();
@@ -263,7 +262,7 @@ mod tests {
         ];
         for screen in screens {
             let mut app = empty_app();
-            app.screen = screen.clone();
+            app.screen = screen;
             app.handle_action(AppAction::Quit).await;
             assert!(app.should_quit, "Quit must quit from {screen:?}");
         }

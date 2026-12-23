@@ -74,6 +74,7 @@ pub fn file_view_truncated_message(total_size: u64) -> String {
         crate::domain::shared::ByteSize::new(total_size as i64).human_readable()
     )
 }
+
 pub const EXEC_SHELL_DIALOG_TITLE: &str = " Exec Shell ";
 pub const EXEC_SHELL_DIALOG_HELP: &str = " j/k: Navigate | Enter: Select | Esc: Cancel ";
 pub const INPUT_EMPTY: &str = " ";
@@ -263,12 +264,15 @@ pub fn image_pull_result_message(pulled: &[String], up_to_date: &[String]) -> St
 pub fn image_pull_dangling_message() -> String {
     "Cannot pull a dangling image: it has no repository to pull from".to_string()
 }
+
 pub fn add_image_missing_message() -> String {
     "Please enter an image to download".to_string()
 }
+
 pub fn add_container_missing_fields_message() -> String {
     "Container name and image are required".to_string()
 }
+
 pub fn container_created_message(name: &str) -> String {
     format!("Container {name} created and started")
 }
@@ -276,7 +280,6 @@ pub fn container_created_message(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::presentation::tui::common::resources;
 
     #[test]
     fn test_filter_prompt_title_without_filter() {
@@ -426,10 +429,10 @@ mod tests {
     #[test]
     fn test_list_help_bars_bind_enter_for_details() {
         for help in [
-            resources::CONTAINER_LIST_HELP,
-            resources::VOLUME_LIST_HELP,
-            resources::IMAGE_LIST_HELP,
-            resources::NETWORK_LIST_HELP,
+            CONTAINER_LIST_HELP,
+            VOLUME_LIST_HELP,
+            IMAGE_LIST_HELP,
+            NETWORK_LIST_HELP,
         ] {
             assert!(help.contains("Enter: Details"), "missing in {help}");
             assert!(!help.contains("c: Details"), "stale in {help}");

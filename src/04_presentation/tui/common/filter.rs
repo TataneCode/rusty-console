@@ -1,3 +1,6 @@
+use crate::presentation::tui::app::{App, Screen};
+use crossterm::event::KeyCode;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterState {
     value: String,
@@ -49,6 +52,84 @@ impl FilterState {
     /// Clears the typed value without deactivating the filter.
     pub fn clear_value(&mut self) {
         self.value.clear();
+    }
+}
+
+impl App {
+    pub(crate) fn is_filter_active(&self) -> bool {
+        match self.screen {
+            Screen::ContainerList => self.container_presenter.is_filter_active(),
+            Screen::VolumeList => self.volume_presenter.is_filter_active(),
+            Screen::ImageList => self.image_presenter.is_filter_active(),
+            Screen::NetworkList => self.network_presenter.is_filter_active(),
+            Screen::StackList => self.stack_presenter.is_filter_active(),
+            Screen::StackContainers => self.stack_presenter.containers.is_filter_active(),
+            Screen::ContainerLogs => self.container_presenter.is_log_search_active(),
+            Screen::ContainerExplorer => self.container_explorer.is_filter_active(),
+            _ => false,
+        }
+    }
+    /// Returns true if the key was consumed by the filter input.
+    pub fn handle_filter_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Esc => {
+                match self.screen {
+                    Screen::ContainerList => self.container_presenter.deactivate_filter(),
+                    Screen::VolumeList => self.volume_presenter.deactivate_filter(),
+                    Screen::ImageList => self.image_presenter.deactivate_filter(),
+                    Screen::NetworkList => self.network_presenter.deactivate_filter(),
+                    Screen::StackList => self.stack_presenter.deactivate_filter(),
+                    Screen::StackContainers => self.stack_presenter.containers.deactivate_filter(),
+                    Screen::ContainerLogs => self.container_presenter.deactivate_log_search(),
+                    Screen::ContainerExplorer => self.container_explorer.deactivate_filter(),
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::Backspace => {
+                match self.screen {
+                    Screen::ContainerList => self.container_presenter.pop_filter_char(),
+                    Screen::VolumeList => self.volume_presenter.pop_filter_char(),
+                    Screen::ImageList => self.image_presenter.pop_filter_char(),
+                    Screen::NetworkList => self.network_presenter.pop_filter_char(),
+                    Screen::StackList => self.stack_presenter.pop_filter_char(),
+                    Screen::StackContainers => self.stack_presenter.containers.pop_filter_char(),
+                    Screen::ContainerLogs => self.container_presenter.pop_log_search_char(),
+                    Screen::ContainerExplorer => self.container_explorer.pop_filter_char(),
+                    _ => {}
+                }
+                true
+            }
+            KeyCode::Char(c) => {
+                match self.screen {
+                    Screen::ContainerList => self.container_presenter.push_filter_char(c),
+                    Screen::VolumeList => self.volume_presenter.push_filter_char(c),
+                    Screen::ImageList => self.image_presenter.push_filter_char(c),
+                    Screen::NetworkList => self.network_presenter.push_filter_char(c),
+                    Screen::StackList => self.stack_presenter.push_filter_char(c),
+                    Screen::StackContainers => self.stack_presenter.containers.push_filter_char(c),
+                    Screen::ContainerLogs => self.container_presenter.push_log_search_char(c),
+                    Screen::ContainerExplorer => self.container_explorer.push_filter_char(c),
+                    _ => {}
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Mutable access to the filter/search input active on the current screen.
+    pub(crate) fn active_filter_mut(&mut self) -> Option<&mut FilterState> {
+        match self.screen {
+            Screen::ContainerList => Some(&mut self.container_presenter.filter),
+            Screen::VolumeList => Some(&mut self.volume_presenter.filter),
+            Screen::ImageList => Some(&mut self.image_presenter.filter),
+            Screen::NetworkList => Some(&mut self.network_presenter.filter),
+            Screen::StackList => Some(&mut self.stack_presenter.filter),
+            Screen::StackContainers => Some(&mut self.stack_presenter.containers.filter),
+            Screen::ContainerLogs => Some(&mut self.container_presenter.log_search),
+            Screen::ContainerExplorer => Some(&mut self.container_explorer.filter),
+            _ => None,
+        }
     }
 }
 

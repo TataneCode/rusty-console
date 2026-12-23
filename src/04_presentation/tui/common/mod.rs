@@ -1,4 +1,5 @@
 pub mod action_bar;
+pub mod add_dialog;
 pub mod breadcrumb;
 pub mod clipboard;
 pub mod filter;

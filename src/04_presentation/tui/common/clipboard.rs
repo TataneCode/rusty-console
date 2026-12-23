@@ -1,3 +1,6 @@
+use super::{map_key_to_action, resources, AppAction, PopupMessage};
+use crate::presentation::tui::app::App;
+use crossterm::event::KeyEvent;
 use std::sync::{Mutex, OnceLock};
 
 /// The clipboard handle is kept alive for the whole process (statics are
@@ -31,6 +34,115 @@ pub fn read_text() -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .get_text()
         .map_err(|e| e.to_string())
+}
+
+impl App {
+    /// Copies `text` to the system clipboard and reports the outcome as a
+    /// popup (success, or clipboard error e.g. headless session).
+    pub(crate) fn copy_to_clipboard(&mut self, text: &str) {
+        match copy_text(text) {
+            Ok(()) => {
+                self.popup_message = Some(PopupMessage::Info(
+                    resources::clipboard_copy_success_message(),
+                ))
+            }
+            Err(e) => {
+                self.popup_message = Some(PopupMessage::Error(
+                    resources::clipboard_copy_error_message(&e),
+                ))
+            }
+        }
+    }
+    /// Copies a field value in input mode; only failures raise a popup (a
+    /// success popup would swallow the next keypress of the open input).
+    fn copy_input_value(&mut self, value: &str) {
+        if let Err(e) = copy_text(value) {
+            self.popup_message = Some(PopupMessage::Error(
+                resources::clipboard_copy_error_message(&e),
+            ));
+        }
+    }
+    /// Handles the clipboard shortcuts (Ctrl+Shift+C/X/V) while a text input
+    /// is active (add dialog, filter or log search): copy / cut (copy + clear)
+    /// / paste (append at the end) the focused field. Returns true when the
+    /// key was consumed by an input; plain letters are left to the regular
+    /// input handlers so `y`/`x`/`p` stay typeable.
+    pub fn handle_input_clipboard_key(&mut self, key: KeyEvent) -> bool {
+        let action = match map_key_to_action(key) {
+            Some(action @ (AppAction::Copy | AppAction::Cut | AppAction::Paste)) => action,
+            _ => return false,
+        };
+        // An open popup (e.g. a clipboard error) is dismissed by the next
+        // mapped key before any clipboard shortcut acts on the input again.
+        if self.popup_message.is_some() {
+            return false;
+        }
+        if self.add_dialog.is_some() {
+            if self.is_add_dialog_submitting() {
+                return true;
+            }
+            let dialog = self.add_dialog.as_ref().unwrap();
+            let value = dialog.state.values()[dialog.state.focused_index()].to_string();
+            match action {
+                AppAction::Copy => self.copy_input_value(&value),
+                AppAction::Cut => {
+                    self.copy_input_value(&value);
+                    self.add_dialog
+                        .as_mut()
+                        .unwrap()
+                        .state
+                        .focused_mut()
+                        .clear();
+                }
+                AppAction::Paste => match read_text() {
+                    Ok(text) => self
+                        .add_dialog
+                        .as_mut()
+                        .unwrap()
+                        .state
+                        .focused_mut()
+                        .push_str(&text),
+                    Err(e) => {
+                        self.popup_message = Some(PopupMessage::Error(
+                            resources::clipboard_paste_error_message(&e),
+                        ))
+                    }
+                },
+                _ => {}
+            }
+            return true;
+        }
+        if self.is_filter_active() {
+            let value = self
+                .active_filter_mut()
+                .map(|filter| filter.value().to_string())
+                .unwrap_or_default();
+            match action {
+                AppAction::Copy => self.copy_input_value(&value),
+                AppAction::Cut => {
+                    self.copy_input_value(&value);
+                    if let Some(filter) = self.active_filter_mut() {
+                        filter.clear_value();
+                    }
+                }
+                AppAction::Paste => match read_text() {
+                    Ok(text) => {
+                        if let Some(filter) = self.active_filter_mut() {
+                            filter.push_str(&text);
+                        }
+                    }
+                    Err(e) => {
+                        self.popup_message = Some(PopupMessage::Error(
+                            resources::clipboard_paste_error_message(&e),
+                        ))
+                    }
+                },
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
 }
 
 #[cfg(test)]

@@ -148,6 +148,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::tui::app::Screen;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use crossterm::event::KeyCode;
 
     #[test]
     fn test_clipboard_handle_is_reused_across_calls() {
@@ -168,5 +171,58 @@ mod tests {
         // Headless CI has no clipboard backend: calls must return Err, not panic.
         let _ = copy_text("hello");
         let _ = read_text();
+    }
+
+    #[tokio::test]
+    async fn test_input_clipboard_shortcuts_in_add_dialog() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let mut app = empty_app();
+        app.screen = Screen::ImageList;
+        app.handle_action(AppAction::Add).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.handle_add_dialog_key(KeyCode::Char('n')));
+        assert!(app.handle_add_dialog_key(KeyCode::Char('g')));
+        // Ctrl+Shift+X cuts the focused field
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('x'), ctrl_shift)));
+        assert!(app.add_dialog.as_ref().unwrap().state.values()[0].is_empty());
+        // Plain letters still type normally
+        assert!(!app
+            .handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty())));
+        assert!(app.handle_add_dialog_key(KeyCode::Char('y')));
+        assert_eq!(app.add_dialog.as_ref().unwrap().state.values()[0], "y");
+    }
+
+    #[test]
+    fn test_input_clipboard_shortcuts_consumed_only_in_text_inputs() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let mut app = empty_app();
+        // No text input active: the shortcut is not consumed here
+        assert!(!app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('c'), ctrl_shift)));
+
+        app.screen = Screen::ContainerList;
+        app.container_presenter
+            .set_containers(vec![make_container_dto()]);
+        app.container_presenter.activate_filter();
+        app.container_presenter.push_filter_char('a');
+        // Plain letters are not clipboard keys: `y`/`x`/`p` stay typeable
+        assert!(!app
+            .handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::empty())));
+        // Ctrl+Shift+C copies the filter value (popup only on clipboard error)
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('c'), ctrl_shift)));
+        // While a popup is open (e.g. clipboard error in headless), the shortcut
+        // is not consumed: the popup is dismissed by the next mapped key first
+        if app.popup_message.is_some() {
+            assert!(!app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('x'), ctrl_shift)));
+            app.popup_message = None;
+        }
+        // Ctrl+Shift+X cuts: the value is cleared, the filter stays active
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('x'), ctrl_shift)));
+        assert!(app.container_presenter.filter.value().is_empty());
+        assert!(app.container_presenter.is_filter_active());
+        app.popup_message = None;
+        // Ctrl+Shift+V pastes (may fail headless -> error popup, still consumed)
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('v'), ctrl_shift)));
     }
 }

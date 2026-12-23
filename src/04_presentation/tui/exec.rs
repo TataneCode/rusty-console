@@ -299,6 +299,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use std::os::unix::process::ExitStatusExt;
 
     #[test]
     fn test_exec_shell_as_str() {
@@ -356,5 +358,123 @@ mod tests {
         let error = io::Error::from(io::ErrorKind::NotFound);
         let result = finalize_exec_command_result(Err(error), Ok(()));
         assert!(matches!(result, Ok(ExecCommandResult::SpawnError(_))));
+    }
+
+    #[test]
+    fn test_finalize_exec_command_result_prefers_resume_failure_when_both_fail() {
+        let result = finalize_exec_command_result(
+            Err(io::Error::new(io::ErrorKind::NotFound, "docker missing")),
+            Err(io::Error::other("resume failed")),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "resume failed; docker exec also failed: docker missing"
+        );
+    }
+
+    #[test]
+    fn test_finalize_exec_command_result_treats_resume_error_as_fatal() {
+        let result = finalize_exec_command_result(
+            Ok(std::process::ExitStatus::from_raw(0)),
+            Err(io::Error::other("resume failed")),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "resume failed");
+    }
+
+    #[test]
+    fn test_finalize_exec_command_result_treats_spawn_error_as_non_fatal() {
+        let result = finalize_exec_command_result(
+            Err(io::Error::new(io::ErrorKind::NotFound, "missing")),
+            Ok(()),
+        )
+        .unwrap();
+
+        assert!(matches!(result, ExecCommandResult::SpawnError(_)));
+    }
+
+    #[test]
+    fn test_build_exec_command_uses_configured_host_and_shell() {
+        let config = ExecCommandConfig::new("unix:///var/run/docker.sock");
+        let request = PendingExec {
+            container_id: "abc123".to_string(),
+            shell: ExecShell::Bash,
+            refresh_target: ExecRefreshTarget::Containers,
+        };
+        let command = build_exec_command(&config, &request);
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(command.get_program().to_string_lossy(), "docker");
+        assert_eq!(
+            args,
+            vec![
+                "--host",
+                "unix:///var/run/docker.sock",
+                "exec",
+                "-it",
+                "abc123",
+                "bash",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_handle_exec_shell_action_navigates_selects_and_cancels() {
+        let mut app = empty_app();
+        app.exec_shell_dialog = Some(ExecShellDialog::new(
+            "abc123".to_string(),
+            ExecRefreshTarget::Containers,
+        ));
+
+        app.handle_action(AppAction::NavigateDown).await;
+        app.handle_action(AppAction::Select).await;
+
+        assert!(app.exec_shell_dialog.is_none());
+        assert_eq!(
+            app.pending_exec,
+            Some(PendingExec {
+                container_id: "abc123".to_string(),
+                shell: ExecShell::Bash,
+                refresh_target: ExecRefreshTarget::Containers,
+            })
+        );
+
+        app.exec_shell_dialog = Some(ExecShellDialog::new(
+            "abc123".to_string(),
+            ExecRefreshTarget::Containers,
+        ));
+        app.pending_exec = None;
+
+        app.handle_action(AppAction::Back).await;
+        assert!(app.exec_shell_dialog.is_none());
+        assert!(app.pending_exec.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn test_selected_exec_target_uses_current_screen_selection() {
+        let mut app = empty_app();
+        app.screen = Screen::ContainerList;
+        app.container_presenter
+            .set_containers(vec![make_container_dto()]);
+
+        assert_eq!(
+            app.selected_exec_target(),
+            Some(("abc123".to_string(), ExecRefreshTarget::Containers))
+        );
+
+        app.screen = Screen::StackContainers;
+        app.stack_presenter
+            .set_stack_containers(vec![make_stack_container(false, true)]);
+
+        assert_eq!(
+            app.selected_exec_target(),
+            Some(("stack-1".to_string(), ExecRefreshTarget::StackContainers))
+        );
     }
 }

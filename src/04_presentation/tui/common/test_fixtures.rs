@@ -4,6 +4,7 @@
 use crate::application::container::traits::MockContainerRepository;
 use crate::application::container::{
     ContainerDto, ContainerRuntimeStatsDto, ContainerService, ContainerStatsSubscription,
+    FileOpSubscription,
 };
 use crate::application::image::traits::MockImageRepository;
 use crate::application::image::{ImageDto, ImageService};
@@ -16,7 +17,7 @@ use crate::application::volume::{VolumeDto, VolumeService};
 use crate::domain::container::ContainerState;
 use crate::domain::image::{Image, ImageId, ImageSize};
 use crate::domain::stack::{Stack, StackContainerState, StackName};
-use crate::presentation::tui::app::App;
+use crate::presentation::tui::app::{App, PendingFileOp, PendingFileOpKind};
 use crate::presentation::tui::container::ContainerActions;
 use crate::presentation::tui::exec::ExecCommandConfig;
 use crate::presentation::tui::image::ImageActions;
@@ -279,4 +280,106 @@ pub(crate) fn render_app_wide(app: &mut App) -> String {
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     buffer_text(terminal.backend().buffer())
+}
+
+pub(crate) fn explorer_app() -> App {
+    let mut container_repo = MockContainerRepository::new();
+    container_repo
+        .expect_list_files()
+        .returning(|_, path| Ok(make_file_listing_domain(path)));
+    container_repo
+        .expect_read_file()
+        .returning(|_, _, _| Ok((b"hello world\n".to_vec(), 12)));
+    container_repo.expect_download_archive().returning(|_, _| {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "app.conf", &b"hello"[..])
+            .unwrap();
+        Ok(builder.into_inner().unwrap())
+    });
+    build_app(
+        container_repo,
+        MockVolumeRepository::new(),
+        MockImageRepository::new(),
+        MockStackRepository::new(),
+        MockNetworkRepository::new(),
+    )
+}
+
+/// A subscription whose task never completes, to exercise the pending
+/// state and the cancellation paths.
+pub(crate) fn never_completing_file_op(kind: PendingFileOpKind) -> PendingFileOp {
+    let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+    let task = tokio::spawn(std::future::pending::<()>());
+    PendingFileOp {
+        subscription: FileOpSubscription::new(receiver, task),
+        kind,
+    }
+}
+
+/// Waits for the background host copy (its tar extraction runs on the
+/// blocking thread pool) and applies its result popup.
+pub(crate) async fn drain_pending_file_copy(app: &mut App) {
+    for _ in 0..1000 {
+        app.drain_file_copy().await;
+        if app.pending_file_copy.is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    panic!("background file copy did not complete");
+}
+
+/// Lets a spawned background file operation run and applies its result,
+/// mimicking one iteration of the UI event loop.
+pub(crate) async fn drain_pending_file_ops(app: &mut App) {
+    for _ in 0..1000 {
+        app.drain_file_ops().await;
+        if app.pending_file_op.is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    panic!("background file operation did not complete");
+}
+
+pub(crate) fn make_file_listing_domain(path: &str) -> crate::domain::container::FileListing {
+    let child = |name: &str, is_dir: bool| {
+        let full = if path == "/" {
+            format!("/{name}")
+        } else {
+            format!("{path}/{name}")
+        };
+        make_file_entry_domain(name, &full, is_dir)
+    };
+    crate::domain::container::FileListing::new(
+        path,
+        vec![child("etc", true), child("app.conf", false)],
+    )
+    .unwrap()
+}
+
+pub(crate) fn make_file_entry_domain(
+    name: &str,
+    path: &str,
+    is_dir: bool,
+) -> crate::domain::container::FileEntry {
+    use crate::domain::container::{FileKind, FilePermissions};
+    crate::domain::container::FileEntry::new(
+        name,
+        path,
+        if is_dir {
+            FileKind::Directory
+        } else {
+            FileKind::File
+        },
+        if is_dir { 0 } else { 1536 },
+        Some(1_700_000_000),
+        FilePermissions::new(if is_dir { 0o040755 } else { 0o100644 }),
+    )
+    .unwrap()
 }

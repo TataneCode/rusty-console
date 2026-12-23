@@ -136,6 +136,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::FilterState;
+    use crate::presentation::tui::app::Screen;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use crossterm::event::KeyCode;
 
     #[test]
     fn test_active_value_only_when_filter_is_active() {
@@ -171,5 +174,29 @@ mod tests {
 
         assert!(!filter.is_active());
         assert!(filter.value().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_filter_input_consumes_letter_action_keys() {
+        let mut app = empty_app();
+
+        app.screen = Screen::ContainerList;
+        app.container_presenter.activate_filter();
+        for c in [
+            's', 'd', 'o', 'r', 'p', 'e', 'l', 'A', 'X', 'R', 'S', 'D', 'P', 'c',
+        ] {
+            assert!(app.handle_filter_key(KeyCode::Char(c)), "char {c}");
+        }
+        assert_eq!(app.container_presenter.filter.value(), "sdorpelAXRSDPc");
+        assert_eq!(app.screen, Screen::ContainerList);
+        assert!(app.confirm_dialog.is_none());
+        assert!(app.exec_shell_dialog.is_none());
+        assert!(app.add_dialog.is_none());
+
+        app.screen = Screen::StackList;
+        app.stack_presenter.activate_filter();
+        assert!(app.handle_filter_key(KeyCode::Char('s')));
+        assert_eq!(app.stack_presenter.filter.value(), "s");
+        assert_eq!(app.screen, Screen::StackList);
     }
 }

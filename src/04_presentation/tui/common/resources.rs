@@ -276,6 +276,7 @@ pub fn container_created_message(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::tui::common::resources;
 
     #[test]
     fn test_filter_prompt_title_without_filter() {
@@ -420,5 +421,18 @@ mod tests {
             "... truncated, 5.00 MB total"
         );
         assert_eq!(file_view_binary_message(4), "Binary file, 4 B");
+    }
+
+    #[test]
+    fn test_list_help_bars_bind_enter_for_details() {
+        for help in [
+            resources::CONTAINER_LIST_HELP,
+            resources::VOLUME_LIST_HELP,
+            resources::IMAGE_LIST_HELP,
+            resources::NETWORK_LIST_HELP,
+        ] {
+            assert!(help.contains("Enter: Details"), "missing in {help}");
+            assert!(!help.contains("c: Details"), "stale in {help}");
+        }
     }
 }

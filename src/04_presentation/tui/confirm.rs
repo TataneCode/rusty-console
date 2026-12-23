@@ -256,6 +256,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::container::traits::MockContainerRepository;
+    use crate::application::image::traits::MockImageRepository;
+    use crate::application::network::traits::MockNetworkRepository;
+    use crate::application::shared::PruneResultDto;
+    use crate::application::stack::traits::MockStackRepository;
+    use crate::application::volume::traits::MockVolumeRepository;
+    use crate::presentation::tui::common::test_fixtures::*;
 
     #[test]
     fn test_confirm_message_delete_container() {
@@ -323,5 +330,174 @@ mod tests {
             confirm_message(ConfirmAction::ImageDelete(true)),
             resources::FORCE_DELETE_IMAGE_MESSAGE
         );
+    }
+
+    #[tokio::test]
+    async fn test_execute_confirm_action_delete_and_prune_paths() {
+        let mut container_repo = MockContainerRepository::new();
+        container_repo
+            .expect_delete()
+            .times(2)
+            .returning(|_, _| Ok(()));
+        container_repo.expect_prune().returning(|| {
+            Ok(PruneResultDto {
+                deleted_count: 2,
+                space_freed: 1024,
+            })
+        });
+        container_repo
+            .expect_get_all()
+            .times(2)
+            .returning(|| Ok(vec![]));
+        expect_empty_stats_subscription(&mut container_repo, 1);
+        let mut volume_repo = MockVolumeRepository::new();
+        volume_repo.expect_delete().returning(|_| Ok(()));
+        volume_repo.expect_prune().returning(|| {
+            Ok(PruneResultDto {
+                deleted_count: 1,
+                space_freed: 256,
+            })
+        });
+        volume_repo
+            .expect_get_all()
+            .times(2)
+            .returning(|| Ok(vec![]));
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_delete().returning(|_, _| Ok(()));
+        image_repo.expect_prune().returning(|| {
+            Ok(PruneResultDto {
+                deleted_count: 3,
+                space_freed: 2048,
+            })
+        });
+        image_repo
+            .expect_get_all()
+            .times(2)
+            .returning(|| Ok(vec![make_image()]));
+        let mut stack_repo = MockStackRepository::new();
+        stack_repo
+            .expect_get_all()
+            .returning(|| Ok(vec![make_stack(1)]));
+        stack_repo.expect_remove_all().returning(|_| Ok(()));
+
+        let mut app = build_app(
+            container_repo,
+            volume_repo,
+            image_repo,
+            stack_repo,
+            MockNetworkRepository::new(),
+        );
+        app.container_presenter
+            .set_containers(vec![make_container_dto()]);
+        app.volume_presenter
+            .set_volumes(vec![make_volume_dto(false, true)]);
+        app.image_presenter.set_images(vec![make_image_dto(true)]);
+        app.stack_presenter
+            .set_stacks(vec![make_stack_dto(vec![make_stack_container(
+                false, true,
+            )])]);
+        app.stack_presenter
+            .set_stack_containers(vec![make_stack_container(false, true)]);
+
+        app.execute_confirm_action(ConfirmAction::ContainerDelete(true))
+            .await;
+        app.execute_confirm_action(ConfirmAction::ContainersPrune)
+            .await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Info(_))));
+        assert!(app
+            .popup_message
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .contains("Pruned 2 container(s)"));
+
+        app.execute_confirm_action(ConfirmAction::VolumeDelete)
+            .await;
+        app.execute_confirm_action(ConfirmAction::VolumesPrune)
+            .await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Info(_))));
+        assert!(app
+            .popup_message
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .contains("Pruned 1 volume(s)"));
+
+        app.execute_confirm_action(ConfirmAction::ImageDelete(true))
+            .await;
+        app.execute_confirm_action(ConfirmAction::ImagesPrune).await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Info(_))));
+        assert!(app
+            .popup_message
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .contains("Pruned 3 image(s)"));
+
+        app.screen = Screen::StackContainers;
+        app.execute_confirm_action(ConfirmAction::ContainerDelete(true))
+            .await;
+        assert_eq!(app.screen, Screen::StackContainers);
+
+        app.screen = Screen::StackList;
+        app.stack_presenter.set_loading(true);
+        app.execute_confirm_action(ConfirmAction::StackContainersRemoveAll)
+            .await;
+        assert!(!app.stack_presenter.is_loading());
+    }
+
+    #[tokio::test]
+    async fn test_execute_confirm_action_network_paths() {
+        let mut network_repo = MockNetworkRepository::new();
+        network_repo.expect_get_all().returning(|| Ok(vec![]));
+        network_repo.expect_delete().returning(|_| Ok(()));
+        network_repo.expect_prune().returning(|| {
+            Ok(PruneResultDto {
+                deleted_count: 2,
+                space_freed: 0,
+            })
+        });
+        network_repo
+            .expect_disconnect()
+            .withf(|network, container, force| {
+                network == "app-net" && container == "container-0" && !force
+            })
+            .returning(|_, _, _| Ok(()));
+
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            network_repo,
+        );
+
+        // Delete reloads the list after success
+        app.screen = Screen::NetworkList;
+        app.network_presenter
+            .set_networks(vec![make_network_dto(false, 0)]);
+        app.execute_confirm_action(ConfirmAction::NetworkDelete)
+            .await;
+        assert!(!app.network_presenter.is_loading());
+
+        // Disconnect refreshes the details view of the same network
+        app.screen = Screen::NetworkDetails;
+        app.network_presenter
+            .set_details(make_network_dto(false, 1));
+        app.execute_confirm_action(ConfirmAction::NetworkDisconnect)
+            .await;
+        assert!(!app.network_presenter.is_loading());
+
+        // Prune reports the deleted count
+        app.screen = Screen::NetworkList;
+        app.execute_confirm_action(ConfirmAction::NetworksPrune)
+            .await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Info(_))));
+        assert!(app
+            .popup_message
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .contains("Pruned 2 network(s)"));
     }
 }

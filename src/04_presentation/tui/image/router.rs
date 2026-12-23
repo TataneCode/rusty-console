@@ -94,3 +94,60 @@ impl App {
         self.start_image_pull(image_refs).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::container::traits::MockContainerRepository;
+    use crate::application::image::traits::MockImageRepository;
+    use crate::application::network::traits::MockNetworkRepository;
+    use crate::application::stack::traits::MockStackRepository;
+    use crate::application::volume::traits::MockVolumeRepository;
+    use crate::domain::image::{Image, ImageId, ImageSize};
+    use crate::presentation::tui::common::test_fixtures::*;
+    use chrono::Utc;
+    #[tokio::test]
+    async fn test_add_key_opens_image_dialog_on_image_list() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        assert!(app.add_dialog.is_some());
+        assert_eq!(app.add_dialog.as_ref().unwrap().state.values().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_image_details_pull_dangling_image_shows_error_without_network_call() {
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_get_all().returning(|| {
+            Ok(vec![Image::new(
+                ImageId::new("sha256:abc").unwrap(),
+                "<none>",
+                "latest",
+                ImageSize::new(1_000_000),
+                Utc::now(),
+            )])
+        });
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.load_images().await;
+        app.handle_image_list_action(AppAction::ViewDetails).await;
+        app.handle_image_details_action(AppAction::PullImages).await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Error(_))));
+        let message = app.popup_message.as_ref().unwrap().as_str();
+        assert!(message.contains("dangling"), "{message}");
+        assert!(!app.image_presenter.is_loading());
+        assert!(app.pending_image_pull.is_none());
+    }
+}

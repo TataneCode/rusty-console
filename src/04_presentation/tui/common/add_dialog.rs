@@ -231,3 +231,466 @@ pub(crate) fn normalize_image_ref(input: &str) -> String {
         format!("{trimmed}:latest")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::container::traits::MockContainerRepository;
+    use crate::application::image::traits::MockImageRepository;
+    use crate::application::image::{ImagePullOutcome, ImagePullProgress, ImagePullSubscription};
+    use crate::application::network::traits::MockNetworkRepository;
+    use crate::application::stack::traits::MockStackRepository;
+    use crate::application::volume::traits::MockVolumeRepository;
+    use crate::domain::container::ContainerState;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use chrono::Utc;
+    #[tokio::test]
+    async fn test_add_container_dialog_refreshes_stack_containers_after_create() {
+        let mut container_repo = MockContainerRepository::new();
+        container_repo
+            .expect_create()
+            .returning(|_| Ok("abc123".to_string()));
+        container_repo.expect_start().returning(|_| Ok(()));
+        expect_empty_stats_subscription(&mut container_repo, 1);
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|_| {
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut stack_repo = MockStackRepository::new();
+        stack_repo
+            .expect_get_all()
+            .returning(|| Ok(vec![make_stack(2)]));
+        let mut app = build_app(
+            container_repo,
+            MockVolumeRepository::new(),
+            image_repo,
+            stack_repo,
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::StackContainers;
+        app.stack_presenter
+            .set_stacks(vec![make_stack_dto(vec![make_stack_container(
+                false, true,
+            )])]);
+        app.handle_stack_containers_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", "nginx", ""]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.stack_presenter.containers.is_loading());
+        app.drain_image_pull().await;
+        assert!(app.add_dialog.is_none());
+        assert!(!app.stack_presenter.containers.is_loading());
+        assert_eq!(app.stack_presenter.containers.items.len(), 2);
+        match &app.popup_message {
+            Some(PopupMessage::Info(msg)) => assert!(msg.contains("Container web created")),
+            other => panic!("expected info popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_container_dialog_blocks_input_and_actions_while_creating() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let mut container_repo = MockContainerRepository::new();
+        container_repo.expect_get_all().returning(|| Ok(vec![]));
+        container_repo
+            .expect_create()
+            .returning(|_| Ok("abc123".to_string()));
+        container_repo.expect_start().returning(|_| Ok(()));
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|_| {
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut app = build_app(
+            container_repo,
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", "nginx", "8080:80"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.is_add_dialog_submitting());
+
+        assert!(app.handle_add_dialog_key(KeyCode::Char('x')));
+        assert!(app.handle_add_dialog_key(KeyCode::Tab));
+        assert!(app.handle_add_dialog_key(KeyCode::Backspace));
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('v'), ctrl_shift)));
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["web", "nginx", "8080:80"]
+        );
+
+        app.handle_add_dialog_action(AppAction::Back).await;
+        assert!(app.add_dialog.is_some());
+        app.handle_action(AppAction::Back).await;
+        assert_eq!(app.screen, Screen::ContainerList);
+        app.handle_action(AppAction::Select).await;
+        assert_eq!(app.screen, Screen::ContainerList);
+        assert!(app.container_presenter.selected_container.is_none());
+
+        let rendered = render_app(&mut app);
+        assert!(rendered.contains(resources::ADD_CONTAINER_CREATING_HELP));
+    }
+
+    #[tokio::test]
+    async fn test_add_container_dialog_reports_create_error() {
+        let mut container_repo = MockContainerRepository::new();
+        container_repo.expect_get_all().returning(|| Ok(vec![]));
+        container_repo.expect_create().returning(|_| {
+            Err(crate::application::error::AppError::repository(
+                "name taken",
+            ))
+        });
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|_| {
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut app = build_app(
+            container_repo,
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", "nginx", ""]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        app.drain_image_pull().await;
+        assert!(app.pending_create_after_pull.is_none());
+        assert!(app.add_dialog.is_some());
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["web", "nginx", ""]
+        );
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("name taken")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_container_dialog_creates_and_starts_container_after_pull() {
+        let mut container_repo = MockContainerRepository::new();
+        container_repo.expect_get_all().returning(|| {
+            Ok(vec![crate::domain::container::Container::new(
+                crate::domain::container::ContainerId::new("abc123").unwrap(),
+                "web",
+                "nginx:latest",
+                ContainerState::Stopped,
+                "Exited",
+                Utc::now(),
+            )])
+        });
+        container_repo
+            .expect_create()
+            .withf(|request| {
+                request.name == "web"
+                    && request.image == "nginx:latest"
+                    && request.port_mappings.len() == 1
+                    && request.port_mappings[0].host_port == 8080
+                    && request.port_mappings[0].container_port == 80
+            })
+            .returning(|_| Ok("abc123".to_string()));
+        container_repo
+            .expect_start()
+            .withf(|id| id == "abc123")
+            .returning(|_| Ok(()));
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|refs| {
+            assert_eq!(refs, vec!["nginx:latest".to_string()]);
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut app = build_app(
+            container_repo,
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", "nginx", "8080:80"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.pending_create_after_pull.is_some());
+        assert!(app.pending_image_pull.is_some());
+        assert!(app.container_presenter.is_loading());
+        app.drain_image_pull().await;
+        assert!(app.pending_create_after_pull.is_none());
+        assert!(app.add_dialog.is_none());
+        assert!(!app.container_presenter.is_loading());
+        assert_eq!(app.container_presenter.items.len(), 1);
+        match &app.popup_message {
+            Some(PopupMessage::Info(msg)) => assert!(msg.contains("Container web created")),
+            other => panic!("expected info popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_container_dialog_validates_port_mappings() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", "nginx", "8080"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("invalid port mapping")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["web", "nginx", "8080"]
+        );
+        assert!(app.pending_create_after_pull.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_add_container_dialog_validates_required_fields() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["web", ""]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("required")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["web", "", ""]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_add_image_dialog_pull_error_keeps_dialog_open_with_value() {
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|_| {
+            Ok(ImagePullSubscription::completed(Err(
+                crate::application::error::AppError::repository("registry unreachable"),
+            )))
+        });
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["nginx"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        app.drain_image_pull().await;
+        assert!(!app.is_add_dialog_submitting());
+        assert!(app.add_dialog.is_some());
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["nginx"]
+        );
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("registry unreachable")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_image_dialog_blocks_input_and_shows_progress_while_pulling() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_get_all().returning(|| Ok(vec![]));
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|_| {
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["nginx"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.is_add_dialog_submitting());
+
+        assert!(app.handle_add_dialog_key(KeyCode::Char('x')));
+        assert!(app.handle_add_dialog_key(KeyCode::Backspace));
+        assert!(app.handle_input_clipboard_key(KeyEvent::new(KeyCode::Char('v'), ctrl_shift)));
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["nginx"]
+        );
+
+        app.handle_add_dialog_action(AppAction::Back).await;
+        assert!(app.add_dialog.is_some());
+        app.handle_action(AppAction::Back).await;
+        assert_eq!(app.screen, Screen::ImageList);
+
+        app.image_presenter.set_pull_progress(ImagePullProgress {
+            image: "nginx:latest".to_string(),
+            downloaded_bytes: 5_000_000,
+            total_bytes: 10_000_000,
+        });
+        let rendered = render_app(&mut app);
+        assert!(rendered.contains(resources::ADD_IMAGE_PULLING_HELP));
+        assert!(
+            rendered.contains("(50%)"),
+            "progress bar missing: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_add_image_dialog_pulls_image_with_latest_default_tag() {
+        let mut image_repo = MockImageRepository::new();
+        image_repo.expect_get_all().returning(|| Ok(vec![]));
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_pull_images().returning(|refs| {
+            assert_eq!(refs, vec!["nginx:latest".to_string()]);
+            Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                pulled: vec!["nginx:latest".to_string()],
+                up_to_date: vec![],
+            })))
+        });
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        fill_add_dialog(&mut app, &["nginx"]);
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        assert!(app.is_add_dialog_submitting());
+        assert!(app.pending_image_pull.is_some());
+        app.drain_image_pull().await;
+        assert!(app.add_dialog.is_none());
+        assert!(!app.is_add_dialog_submitting());
+        match &app.popup_message {
+            Some(PopupMessage::Info(msg)) => assert!(msg.contains("pulled 1 image(s)")),
+            other => panic!("expected info popup, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_image_dialog_validates_empty_input() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        app.handle_add_dialog_action(AppAction::Select).await;
+        assert!(app.add_dialog.is_some());
+        match &app.popup_message {
+            Some(PopupMessage::Error(msg)) => assert!(msg.contains("enter an image")),
+            other => panic!("expected error popup, got {other:?}"),
+        }
+        assert!(app.pending_image_pull.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_add_dialog_container_tab_navigation_between_fields() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ContainerList;
+        app.handle_container_list_action(AppAction::Add).await;
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Char('w')));
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Tab));
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Char('x')));
+        assert_eq!(
+            app.add_dialog.as_ref().unwrap().state.values(),
+            vec!["w", "x", ""]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_add_dialog_key_input_and_cancel() {
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            MockImageRepository::new(),
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.handle_image_list_action(AppAction::Add).await;
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Char('n')));
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Char('g')));
+        assert!(app.handle_add_dialog_key(crossterm::event::KeyCode::Backspace));
+        assert_eq!(app.add_dialog.as_ref().unwrap().state.values(), vec!["n"]);
+        assert!(!app.handle_add_dialog_key(crossterm::event::KeyCode::Enter));
+        app.handle_add_dialog_action(AppAction::Back).await;
+        assert!(app.add_dialog.is_none());
+    }
+
+    fn fill_add_dialog(app: &mut App, values: &[&str]) {
+        for (index, value) in values.iter().enumerate() {
+            while app.add_dialog.as_ref().unwrap().state.focused_index() < index {
+                app.add_dialog.as_mut().unwrap().state.focus_next();
+            }
+            for c in value.chars() {
+                app.add_dialog
+                    .as_mut()
+                    .unwrap()
+                    .state
+                    .focused_mut()
+                    .push_char(c);
+            }
+        }
+    }
+}

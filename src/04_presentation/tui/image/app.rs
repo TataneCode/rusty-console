@@ -151,3 +151,84 @@ impl App {
         self.apply_details_selection(frame, content_area);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::container::traits::MockContainerRepository;
+    use crate::application::image::traits::MockImageRepository;
+    use crate::application::image::ImagePullSubscription;
+    use crate::application::network::traits::MockNetworkRepository;
+    use crate::application::stack::traits::MockStackRepository;
+    use crate::application::volume::traits::MockVolumeRepository;
+    use crate::presentation::tui::common::test_fixtures::*;
+    use crate::presentation::tui::common::AppAction;
+    #[tokio::test]
+    async fn test_image_details_pull_images_up_to_date_reports_no_download() {
+        let mut image_repo = MockImageRepository::new();
+        image_repo
+            .expect_get_all()
+            .returning(|| Ok(vec![make_image()]));
+        image_repo
+            .expect_local_digest()
+            .returning(|_| Ok(Some("sha256:aaa".to_string())));
+        image_repo
+            .expect_registry_digest()
+            .returning(|_| Ok(Some("sha256:aaa".to_string())));
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.load_images().await;
+        app.handle_image_list_action(AppAction::ViewDetails).await;
+        app.handle_image_details_action(AppAction::PullImages).await;
+        app.drain_image_pull().await;
+        let message = app.popup_message.as_ref().unwrap().as_str();
+        assert!(message.contains("1 already up to date"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn test_image_details_pull_images_shows_progress_and_result() {
+        let mut image_repo = MockImageRepository::new();
+        image_repo
+            .expect_get_all()
+            .returning(|| Ok(vec![make_image()]));
+        image_repo.expect_local_digest().returning(|_| Ok(None));
+        image_repo.expect_registry_digest().returning(|_| Ok(None));
+        image_repo
+            .expect_pull_images()
+            .withf(|image_refs| *image_refs == ["nginx:latest".to_string()])
+            .returning(|_| {
+                Ok(ImagePullSubscription::completed(Ok(ImagePullOutcome {
+                    pulled: vec!["nginx:latest".to_string()],
+                    up_to_date: vec![],
+                })))
+            });
+        let mut app = build_app(
+            MockContainerRepository::new(),
+            MockVolumeRepository::new(),
+            image_repo,
+            MockStackRepository::new(),
+            MockNetworkRepository::new(),
+        );
+        app.screen = Screen::ImageList;
+        app.load_images().await;
+        app.handle_image_list_action(AppAction::ViewDetails).await;
+        assert_eq!(app.screen, Screen::ImageDetails);
+        app.handle_image_details_action(AppAction::PullImages).await;
+        assert!(app.image_presenter.is_loading());
+        app.drain_image_pull().await;
+        assert!(matches!(app.popup_message, Some(PopupMessage::Info(_))));
+        let message = app.popup_message.as_ref().unwrap().as_str();
+        assert!(message.contains("pulled 1 image(s)"), "{message}");
+        assert!(!app.image_presenter.is_loading());
+        assert!(app.image_presenter.pull_progress.is_none());
+        assert_eq!(app.screen, Screen::ImageDetails);
+        let details = app.image_presenter.selected_image.as_ref().unwrap();
+        assert_eq!(details.full_name, "nginx:latest");
+    }
+}
